@@ -3,6 +3,7 @@ import type { App, AuthStart, Command, CommandResult, Device, LibraryView, ListV
 import { clock } from './spotify'
 import { waitText } from './client'
 import { createImageCache } from './image-cache'
+import { createVolumeState } from './volume'
 
 const ICONS: Record<string, string> = {
   play: '<polygon points="7 4 20 12 7 20 7 4" fill="black"/>',
@@ -17,6 +18,7 @@ const ICONS: Record<string, string> = {
   laptop: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/>',
   phone: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
   vol: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
+  volMute: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>',
   heart: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"/>',
   heartFull: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z" fill="black"/>',
   addq: '<path d="M3 6h13M3 12h13M3 18h9"/><path d="M19 15v6M16 18h6"/>',
@@ -163,6 +165,7 @@ let search: SearchView | null = null
 let queue: QueueView | null = null
 let history: Row[] = []
 let devOpen = false
+const volumeState = createVolumeState()
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 let lastCover: string | null = null
 
@@ -766,6 +769,53 @@ function renderPlayer(): void {
   )
   while (chipRow.firstChild) ctrls.appendChild(chipRow.firstChild)
   playerBox.appendChild(ctrls)
+  if (active && active.volume !== null) {
+    const currentVol = volumeState.resolve(active.volume)
+    const vol = el('div', 'player-vol m')
+    const muteBtn = el('button', 'volbtn')
+    const muteIcon = icon(currentVol === 0 ? 'volMute' : 'vol')
+    muteBtn.title = currentVol === 0 ? 'Unmute' : 'Mute'
+    muteBtn.setAttribute('aria-label', muteBtn.title)
+    muteBtn.appendChild(muteIcon)
+    const slider = el('input')
+    slider.type = 'range'
+    slider.min = '0'
+    slider.max = '100'
+    slider.value = String(currentVol)
+    slider.setAttribute('aria-label', 'Volume')
+    const level = el('span', 'level m', `${currentVol}%`)
+    const paint = (): void => {
+      const value = Number(slider.value)
+      level.textContent = `${value}%`
+      slider.style.background = `linear-gradient(to right, var(--vol-fill) ${value}%, var(--sp-track) ${value}%)`
+      muteIcon.className = `ic i-${value === 0 ? 'volMute' : 'vol'}`
+      muteBtn.title = value === 0 ? 'Unmute' : 'Mute'
+      muteBtn.setAttribute('aria-label', muteBtn.title)
+    }
+    const apply = (next: number): void => {
+      active.volume = next
+      slider.value = String(next)
+      paint()
+      void send({ action: 'volume', percent: next })
+    }
+    paint()
+    slider.addEventListener('pointerdown', () => volumeState.setDragging(true))
+    const stopDrag = (): void => volumeState.setDragging(false)
+    slider.addEventListener('pointerup', stopDrag)
+    slider.addEventListener('pointercancel', stopDrag)
+    slider.addEventListener('blur', stopDrag)
+    slider.addEventListener('input', paint)
+    slider.addEventListener('change', () => {
+      volumeState.setDragging(false)
+      apply(volumeState.commit(Number(slider.value)))
+    })
+    muteBtn.addEventListener('click', (event) => {
+      event.stopPropagation()
+      apply(volumeState.toggleMute(Number(slider.value)))
+    })
+    vol.append(muteBtn, slider, level)
+    playerBox.appendChild(vol)
+  }
   const strip = playing ? renderStrip(playing) : null
   if (strip) playerBox.appendChild(strip)
   updateProgress()
@@ -805,14 +855,15 @@ function renderPop(): void {
   }
   const active = devices.find((device) => device.active)
   if (active && active.volume !== null) {
+    const currentVol = volumeState.resolve(active.volume)
     const vol = el('div', 'vol m')
     const slider = el('input')
     slider.type = 'range'
     slider.min = '0'
     slider.max = '100'
-    slider.value = String(active.volume)
+    slider.value = String(currentVol)
     slider.setAttribute('aria-label', 'Volume')
-    const level = el('span', 'level m', `${active.volume}%`)
+    const level = el('span', 'level m', `${currentVol}%`)
     const paint = (): void => {
       level.textContent = `${slider.value}%`
       slider.style.background = `linear-gradient(to right, var(--acc) ${slider.value}%, var(--sp-track) ${slider.value}%)`
@@ -821,8 +872,10 @@ function renderPop(): void {
     slider.addEventListener('input', paint)
     slider.addEventListener('click', (event) => event.stopPropagation())
     slider.addEventListener('change', () => {
-      active.volume = Number(slider.value)
-      void send({ action: 'volume', percent: Number(slider.value) })
+      const next = volumeState.commit(Number(slider.value))
+      active.volume = next
+      void send({ action: 'volume', percent: next })
+      if (!volumeState.isDragging()) renderPlayer()
     })
     vol.append(icon('vol'), slider, level)
     popBox.appendChild(vol)
@@ -1264,7 +1317,7 @@ async function refresh(): Promise<void> {
   lastError = null
   ensureShell()
   syncPaused()
-  renderPlayer()
+  if (!volumeState.isDragging()) renderPlayer()
   if (tab === 'library' && library?.message && Date.now() - libraryAt > RETRY_MS) {
     library = null
     loadTab()

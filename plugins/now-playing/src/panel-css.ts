@@ -156,6 +156,16 @@ button.devbtn:hover { background: var(--sp-hover); }
 .vol input { flex: 1; min-width: 0; -webkit-appearance: none; appearance: none; height: 3px; border-radius: 2px; background: var(--sp-track); outline: none; }
 .vol input::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 10px; border-radius: 50%; background: var(--acc); border: 0; }
 .vol .level { font-size: 10px; width: 26px; text-align: right; }
+.player-vol { display: flex; align-items: center; gap: 7px; padding: 0 2px; --vol-fill: var(--orca-foreground, #e6e6e6); }
+.player-vol:hover, .player-vol:focus-within { --vol-fill: var(--sp-ok); }
+.app[data-app="music"] .player-vol:hover, .app[data-app="music"] .player-vol:focus-within { --vol-fill: #fa2d48; }
+.player-vol .volbtn { width: 22px; height: 22px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--orca-muted-foreground, #8a8a8a); }
+.player-vol .volbtn:hover { background: var(--sp-hover); color: var(--orca-foreground, inherit); }
+.player-vol .volbtn .ic { width: 14px; height: 14px; }
+.player-vol input { flex: 1; min-width: 0; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--sp-track); outline: none; cursor: pointer; }
+.player-vol input::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 10px; border-radius: 50%; background: var(--vol-fill); border: 0; transition: transform .12s; }
+.player-vol input:hover::-webkit-slider-thumb, .player-vol input:active::-webkit-slider-thumb { transform: scale(1.15); }
+.player-vol .level { font-size: 10.5px; width: 28px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
 .app[data-app="music"] .pop { --acc: #fa2d48; }
 .card.wide { max-width: none; align-self: stretch; margin: 8px 0 0; }
 .choose { display: flex; flex-direction: column; gap: 4px; padding: 20px 12px; }
