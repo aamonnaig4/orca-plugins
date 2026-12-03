@@ -61,12 +61,12 @@
   ],
   "cover": {
     "path": "media/cover.png",
-    "alt": "Activity Monitor with live CPU, memory, network, disk and GPU graphs, and a red Critical strip offering to quit Google Chrome"
+    "alt": "Activity Monitor with live CPU, memory, network, disk, GPU and watts graphs, and a red Critical strip offering to quit iPhone Mirroring"
   },
   "screenshots": [
     {
       "path": "media/screens.png",
-      "alt": "The All tab with a large CPU chart and tiles, the CPU tab with a graph per core, and the Processes tab sorted by CPU"
+      "alt": "The All tab with CPU, memory, network, disk, GPU and watts tiles, the CPU tab with a graph per core, and the Processes tab sorted by CPU"
     }
   ]
 }
