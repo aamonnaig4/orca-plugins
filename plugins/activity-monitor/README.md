@@ -20,7 +20,7 @@ The strip at the bottom of the panel shows one word on a five-step scale, with a
 - **Healthy**: normal use.
 - **Busy**: CPU averaging 70% or more over 10 seconds. CPU alone never raises an alert.
 - **Strained**: memory pressure, memory over 90%, or swap growing. The strip turns amber.
-- **Critical**: memory use at or above the percent in Settings → Health → Critical at (95% by default). The strip turns red, a toast appears in the panel, a "Critical" badge shows in Orca's footer, and a **Quit ‹app›** button names the app using the most memory, with its helper processes counted in. If memory stays at that percent and pressure is critical or swap is growing fast, a desktop notification follows, so it reaches you even when Orca is in the background. Pressure or swap trouble below that percent stays on Strained and does not raise the footer warning.
+- **Critical**: memory use at or above the percent in Settings → Health → Critical at (95% by default). The strip turns red, a toast appears in the panel, a **Critical Memory** badge shows in Orca's footer, and a **Quit ‹app›** button names the app using the most memory, with its helper processes counted in. Open Activity Monitor in the right sidebar to see the cause and the apps using the most memory. If memory stays at that percent and pressure is critical or swap is growing fast, a desktop notification follows, so it reaches you even when Orca is in the background. Pressure or swap trouble below that percent stays on Strained and does not raise the footer warning.
 - After each toast or notification it stays quiet for 10 minutes.
 - It never offers to quit Orca, its helpers, or system processes. If Orca itself is the biggest user, or several unrelated processes share one name, no Quit button appears.
 

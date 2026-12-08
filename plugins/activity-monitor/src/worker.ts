@@ -12,11 +12,19 @@ import { createTracker } from './tracker.ts'
 type HostCall = (method: string, params: Record<string, unknown>) => Promise<unknown>
 
 const PULSE_MS = 3000
-const BADGE: Record<Level, { visible: boolean; text?: string; tone?: string }> = {
-  ok: { visible: false },
-  warn: { visible: false },
-  risk: { visible: true, text: 'Critical', tone: 'danger' },
-  crit: { visible: true, text: 'Critical', tone: 'danger' }
+const HIDDEN_BADGE = { visible: false }
+const MEMORY_BADGE = {
+  visible: true,
+  text: 'Critical Memory',
+  icon: 'warning',
+  tone: 'danger',
+  tooltip: 'High system memory use. See Activity Monitor for details.'
+}
+const BADGE: Record<Level, typeof HIDDEN_BADGE | typeof MEMORY_BADGE> = {
+  ok: HIDDEN_BADGE,
+  warn: HIDDEN_BADGE,
+  risk: MEMORY_BADGE,
+  crit: MEMORY_BADGE
 }
 
 const TRACK_MS = 15000
@@ -99,11 +107,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   let shown: Level | null = null
 
-  function badge(level: Level, tooltip: string): void {
+  function badge(level: Level): void {
     const next = BADGE[level]
     if (shown !== null && BADGE[shown].visible === next.visible && (!next.visible || shown === level)) return
     shown = level
-    void call('statusBar.update', { id: 'health', ...next, icon: 'warning', tooltip })
+    void call('statusBar.update', { id: 'health', ...next })
   }
 
   sampler.onAlert((alert) => {
@@ -300,7 +308,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('stats.read', async (input) => {
     lastPanelRead = Date.now()
     const out = await sampler.read(input ?? {})
-    badge(out.health.level, out.health.cause)
+    badge(out.health.level)
     return out
   })
   orca.panels.handle('health.suspects', async () => sampler.suspects())
@@ -347,12 +355,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   }, TRACK_MS)
 
-  badge('ok', '')
+  badge('ok')
   if (timer) clearInterval(timer)
   timer = setInterval(() => {
     sampler.pulse().then(() => {
-      const h = sampler.health()
-      badge(h.level, h.cause)
+      badge(sampler.health().level)
     }, () => undefined)
   }, PULSE_MS)
 }
