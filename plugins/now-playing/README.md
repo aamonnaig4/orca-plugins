@@ -8,7 +8,7 @@ The first time you open it, pick **Spotify** or **Apple Music**. The footer show
 
 ## Both apps
 
-- **Player**: cover, song, artist and album, a seek bar, and shuffle, previous, play/pause, next and repeat. The heart saves the song (Liked Songs on Spotify, Favourite Songs on Apple Music). The arrow on the left opens the app; the icon on the right picks the device or speaker and sets the volume.
+- **Player**: cover, song, artist and album, a seek bar, and shuffle, previous, play/pause, next and repeat. The heart saves the song (Liked Songs on Spotify, Favourite Songs on Apple Music). On Spotify, a heart with a question mark means the panel could not check whether you saved it, and the line below says why. The arrow on the left opens the app; the icon on the right picks the device or speaker and sets the volume.
 - **Album strip**: under the controls, the album the song is from and where you are in it ("4 of 12"). Click it to open the album.
 - **Small cover**: hover the cover and click the corner button to make it small. Click the small cover to make it big again. The panel remembers.
 - **Library**: a search bar, then your library. Your albums are a grid of covers, newest first. Click a playlist or artist to see its songs; hover it and press play to start it.
@@ -58,4 +58,5 @@ It signs in with PKCE, so there is no client secret. It talks only to `accounts.
 ## Limits
 
 - Spotify does not let new developer apps list the songs of its own editorial playlists (Discover Weekly, Spotify-made mixes). Their play button still works.
+- Spotify does not give an artist's top songs to every developer app. When yours can't have them, an artist opens to up to 10 of their songs found by search instead.
 - Port 8888 must be free while you sign in.
