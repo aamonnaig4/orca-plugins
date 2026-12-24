@@ -183,9 +183,21 @@ export function searchRows(value: unknown): { songs: Row[]; artists: Row[]; albu
   }
 }
 
+export function artistTrackRows(value: unknown, artistId: string): Row[] {
+  const byArtist = (track: unknown): boolean => arr(obj(track)?.artists).some((artist) => obj(artist)?.id === artistId)
+  return rows(arr(obj(obj(value)?.tracks)?.items).filter(byArtist), trackRow)
+}
+
 export type ApiCall = { method: 'GET' | 'PUT' | 'POST' | 'DELETE'; path: string; body?: Json }
 
 const enc = encodeURIComponent
+
+export const LIBRARY_MAX = 40
+const libraryUris = (trackIds: string[]): string => `uris=${trackIds.map((id) => enc(`spotify:track:${id}`)).join(',')}`
+
+export function likedPath(trackIds: string[]): string {
+  return `/me/library/contains?${libraryUris(trackIds)}`
+}
 
 export function commandCall(command: Command, deviceId: string | null): ApiCall | null {
   const device = deviceId ? `device_id=${enc(deviceId)}` : ''
@@ -210,7 +222,7 @@ export function commandCall(command: Command, deviceId: string | null): ApiCall 
     case 'transfer':
       return { method: 'PUT', path: '/me/player', body: { device_ids: [command.deviceId], play: true } }
     case 'like':
-      return { method: command.on ? 'PUT' : 'DELETE', path: `/me/tracks?ids=${enc(command.trackId)}` }
+      return { method: command.on ? 'PUT' : 'DELETE', path: `/me/library?${libraryUris([command.trackId])}` }
     case 'playContext':
       return {
         method: 'PUT',
