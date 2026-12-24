@@ -44,7 +44,7 @@ export function parseLocal(stdout: string): LocalState | null {
       durationMs: Number.isFinite(durationMs) ? durationMs : 0,
       progressMs: Number.isFinite(positionS) ? Math.round(positionS * 1000) : 0,
       isPlaying: state === 'playing',
-      shuffle: shuffle === 'true',
+      shuffle: shuffle === 'true' ? 'unsure' : 'off',
       repeat: repeat === 'true' ? 'context' : 'off',
       liked: null,
       device: null,

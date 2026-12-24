@@ -15,7 +15,7 @@ test('the Mac app state parses into now playing', () => {
   assert.equal(state.now.progressMs, 57460)
   assert.equal(state.now.durationMs, 284581)
   assert.equal(state.now.isPlaying, true)
-  assert.equal(state.now.shuffle, true)
+  assert.equal(state.now.shuffle, 'unsure')
   assert.equal(state.now.repeat, 'off')
   assert.equal(state.now.cover, 'https://i.scdn.co/image/ab67616d0000b27317ae')
   assert.equal(state.volume, 64)
@@ -23,6 +23,12 @@ test('the Mac app state parses into now playing', () => {
   const numbered = parseLocal(line('playing').replace('\n', S + '7\n'))
   assert.ok(numbered && numbered.status === 'playing')
   assert.equal(numbered.now.albumRef?.number, 7)
+})
+
+test('the Mac app only says shuffle is on or off, so on is never read as plain shuffle', () => {
+  const off = parseLocal(line('playing').replace(`${S}true${S}false${S}`, `${S}false${S}false${S}`))
+  assert.ok(off && off.status === 'playing')
+  assert.equal(off.now.shuffle, 'off')
 })
 
 test('a comma decimal position (non-English macOS) still parses', () => {

@@ -16,7 +16,9 @@ The first time you open it, pick **Spotify** or **Apple Music**. The footer show
 
 ## Spotify
 
-**On a Mac there is nothing to set up.** The player talks to the Spotify app directly (AppleScript), so what's playing and the controls never hit Spotify's rate limit. You get the player, **DJ** and **Recently played**: the panel remembers the last 50 songs you played in the Spotify app, and plays any of them again.
+**Shuffle** opens a small menu, and its icon shows which mode is on: **Off**, **Shuffle** (a dot), **Smart Shuffle** (a sparkle and a dot), or a question mark when shuffle is on but Spotify has not confirmed which kind. You can switch to Off or Shuffle from the panel. Spotify gives apps no way to turn Smart Shuffle on, so on a Mac that row opens the Spotify app instead.
+
+**On a Mac there is nothing to set up.** The player talks to the Spotify app directly (AppleScript), so what's playing and the controls never hit Spotify's rate limit. The Mac app only says that shuffle is on, not which kind: while your account is connected and shuffle is on, the panel also asks Spotify's API about every 30 seconds whether it is Smart Shuffle. You get the player, **DJ** and **Recently played**: the panel remembers the last 50 songs you played in the Spotify app, and plays any of them again.
 
 **Optional: connect your Spotify account** for your Library, an **Albums** tab, search, Queue, devices and likes, and to control Spotify on your phone or another computer. You need Spotify **Premium** and a free Spotify developer app of your own; the panel walks you through it. On Windows and Linux this step is needed.
 
@@ -57,5 +59,6 @@ It signs in with PKCE, so there is no client secret. It talks only to `accounts.
 
 ## Limits
 
+- Switching from Smart Shuffle to Shuffle turns shuffle off and on again. If Spotify comes back with Smart Shuffle, the panel says so; change it in the Spotify app.
 - Spotify does not let new developer apps list the songs of its own editorial playlists (Discover Weekly, Spotify-made mixes). Their play button still works.
 - Port 8888 must be free while you sign in.

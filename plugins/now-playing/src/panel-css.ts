@@ -151,6 +151,8 @@ button.devbtn:hover { background: var(--sp-hover); }
 .pop .item .ic { width: 14px; height: 14px; }
 .pop .item.on > .ic:first-child, .pop .item .i-check { color: var(--acc); }
 .pop .item .i-check { margin-left: auto; width: 12px; height: 12px; }
+.shufflepop .item:disabled { cursor: default; opacity: .7; }
+.popnote { padding: 5px 6px 4px; border-top: 1px solid var(--sp-pop-border); margin-top: 3px; }
 .vol { display: flex; align-items: center; gap: 7px; padding: 4px 6px 5px; }
 .vol .ic { width: 13px; height: 13px; opacity: .55; }
 .vol input { flex: 1; min-width: 0; -webkit-appearance: none; appearance: none; height: 3px; border-radius: 2px; background: var(--sp-track); outline: none; }

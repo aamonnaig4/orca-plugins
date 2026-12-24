@@ -158,7 +158,7 @@ export function parseMusicState(stdout: string): MusicState | null {
       durationMs: Number.isFinite(durationS) ? Math.round(durationS * 1000) : 0,
       progressMs: Number.isFinite(positionS) ? Math.round(positionS * 1000) : 0,
       isPlaying: state === 'playing',
-      shuffle: shuffle === 'true',
+      shuffle: shuffle === 'true' ? 'on' : 'off',
       repeat: REPEATS[repeat] ?? 'off',
       liked: favorite === 'true' ? true : favorite === 'false' ? false : null,
       device: null,
