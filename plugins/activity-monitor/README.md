@@ -12,6 +12,37 @@ A live system monitor in Orca's right sidebar: CPU cores, memory, network, disk,
 - **What is this?** (right-click a process) sends a question about that process to one of your running agents, so it can explain what the process is.
 - **Settings** (the gear) groups everything below. **Reset to defaults** puts them all back.
 
+## Your other machines
+
+The footer shows the name of the computer you are looking at. Click it to list this computer and every SSH host and remote Orca server you have added to Orca, with live CPU and memory. Click one to see it in the same tabs as this computer: every core, memory, network, disk, GPU, energy and all processes. Click the name again to go back.
+
+```text
+panel ──► plugin worker ──► Orca ──► background terminal on the other machine
+  ▲                                      │ runs read-only stats scripts
+  └────────── numbers ◄──────────────────┘
+```
+
+### Connect another computer
+
+The same steps are in the panel: open the machines page and click **Add a machine**.
+
+1. On the **other** computer, open Orca with at least one project in it.
+2. There, go to **Settings → Remote Orca Servers** and click **Share** next to **Share this computer**. Choose **Another device**, pick an address this computer can reach (with Tailscale on both, the one starting with `100.`), click **Create link** and copy the **Access link** (not the Browser link). Treat it like a password: it gives access to that computer's Orca.
+3. On **this** computer, go to **Settings → Remote Orca Servers**, click **Add server** and paste the link. The computer shows up in the panel within a few seconds.
+
+Connections work one way. If the other computer can already see this one, it still has to share its own link before you can see it here. To see each from the other, do the steps once in each direction.
+
+For an SSH host, add it in **Settings → SSH hosts**, then open a project on it.
+
+### Good to know
+
+- Each connected machine needs at least one Orca workspace, because the stats script runs in a terminal there. You will see an **Activity Monitor stats** tab in that workspace while the page is open, and a second one on the machine you opened.
+- The terminals close when you leave the page, pause, or close the panel (within about 15 seconds). If Orca quits first or the connection drops, leftovers are closed when the plugin or the connection comes back, and the script ends by itself after 600 readings, roughly half an hour.
+- Nothing is opened on a machine that is not connected. If a machine stops answering for 20 seconds its numbers are hidden instead of going stale.
+- It only reads. You cannot quit a process, run a cleanup or get memory warnings for another machine.
+- macOS and Linux machines work. Windows machines are listed as not supported, and WSL hosts are not listed. The full tabs need Orca in `/Applications` on a Mac, or `node` on the machine's PATH. Without them you get a summary: CPU, memory, network, disk and top processes.
+- Another machine updates every 2 seconds (its process list every 4), whatever refresh rate you set. Its graphs start empty when you open it, because nothing records there while you are away. On Linux the user and disk columns stay blank.
+
 ## Lock-up warnings
 
 The strip at the bottom of the panel shows one word on a five-step scale, with a pip per step: **Idle · Healthy · Busy · Strained · Critical**. Click it (or press Enter on it) to open a drawer that grows up from the footer with the cause and the five most likely culprits: by memory, or by CPU when Busy. Each has a **Quit** button; if an app ignores it for 3 seconds, the button becomes **Force quit**. Apps are grouped with their helper processes. Processes that share a name, like many `node`, are listed one by one so each Quit hits exactly one process. Orca and system processes are listed without a button.
@@ -57,15 +88,15 @@ It runs as a trusted worker because it reads system counters and lists processes
 
 - **Show notifications** (`notifications:show`): sends the desktop notification when memory stays critical, so it reaches you when Orca is in the background.
 - **Read agents** (`agent:read`): lists your running agents so **What is this?** can pick one to ask, and so a cleanup can tell when its agent is working or waiting for you.
-- **Send to terminals** (`terminal:send`): types the **What is this?** question, or the cleanup request, into the agent's terminal. It only does this when you choose it.
-- **Read your workspace** (`workspace:read`): finds the workspace you have focused, so the cleanup agent starts there, or another workspace on this computer when nothing local is focused.
+- **Send to terminals** (`terminal:send`): types the **What is this?** question, or the cleanup request, into the agent's terminal, and opens and closes the stats terminals on your other machines. It only does this when you choose it.
+- **Read your workspace** (`workspace:read`): finds the workspace you have focused, so the cleanup agent starts there, or another workspace on this computer when nothing local is focused. It also finds a workspace on each SSH host for the stats terminal.
 - **Start agents** (`agent:launch`): starts the cleanup agent you picked in Settings when you click the broom.
-- **Read terminal output** (`terminal:read`): reads the cleanup agent's terminal to see its "Proposed: N" line and whether that terminal is still open.
-- **Own storage** (`storage:own`): saves your settings in the plugin's own storage folder.
+- **Read terminal output** (`terminal:read`): reads the cleanup agent's terminal to see its "Proposed: N" line and whether that terminal is still open, and reads the numbers from the stats terminals.
+- **Own storage** (`storage:own`): saves your settings, and which stats terminals are open, in the plugin's own storage folder.
 
 It also listens for one event, **agent status changes** (`agent.status.changed`), to know when the cleanup agent has started and when it is working, waiting or done.
 
-It makes no network connections and keeps its settings only in your copy of Orca.
+It makes no network connections of its own. The machines page reaches other machines only through the connections Orca already has. It keeps its settings only in your copy of Orca.
 
 ## What each system shows
 

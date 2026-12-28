@@ -1,5 +1,5 @@
 import os from 'node:os'
-import { background, osMemory, signalQuit, type Deps, type Provider } from './deps.ts'
+import { background, HERE, osMemory, signalQuit, type Deps, type Provider, type System } from './deps.ts'
 import {
   cpuPercents,
   ifaceKind,
@@ -18,7 +18,7 @@ import { linuxBattery, linuxPower, parseDiskstatsOps, parsePasswd, parseProcIo, 
 const SMI = ['--query-gpu=utilization.gpu,name', '--format=csv,noheader,nounits']
 const NVIDIA_DISCOVERY_EVERY = 60_000
 
-export function createLinux(d: Deps, root = '', home = os.homedir()): Provider {
+export function createLinux(d: Deps, root = '', home = os.homedir(), system: System = HERE): Provider {
   let tick = 100
   let page = 4096
   let tuned: Promise<void> | null = null
@@ -187,7 +187,7 @@ export function createLinux(d: Deps, root = '', home = os.homedir()): Provider {
       const pids = (await d.list(root + '/proc')).filter((name) => /^\d+$/.test(name)).map(Number)
       if (!pids.length) return null
       const stats = await Promise.all(pids.map((pid) => d.read(root + '/proc/' + pid + '/stat')))
-      const now = Date.now()
+      const now = system.now()
       const ticks = new Map<number, number | null>()
       const rows: Omit<Proc, 'cpu'>[] = []
       stats.forEach((text, i) => {

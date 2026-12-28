@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import os from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createSampler } from './sampler.ts'
 import { clampCritAt, CRIT_AT, type Level } from './health.ts'
@@ -8,6 +9,7 @@ import { nodeDeps } from './deps.ts'
 import { buildCleanupPrompt, cwdPids, findSuspects, inspectPids, parseProposed, pillState } from './cleanup.ts'
 import type { AgentState, CleanupSuspect, PillState } from './cleanup.ts'
 import { createTracker } from './tracker.ts'
+import { createMachines } from './machines.ts'
 
 type HostCall = (method: string, params: Record<string, unknown>) => Promise<unknown>
 
@@ -43,6 +45,7 @@ export const seams = { run: nodeDeps.run, sampler: () => createSampler(), startW
 let timer: ReturnType<typeof setInterval> | null = null
 let trackTimer: ReturnType<typeof setInterval> | null = null
 const waiting = new Set<(ok: boolean) => void>()
+let stopMachines: (() => Promise<void>) | null = null
 
 function readPrefs(raw: unknown, base: Prefs): Prefs {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
@@ -71,6 +74,37 @@ async function cliJson(args: string[]): Promise<unknown> {
   try {
     return JSON.parse(out)
   } catch {
+    return null
+  }
+}
+
+const MACHINE_CLI_MS = 10_000
+
+export function cliNames(platform: string, named: string | undefined): string[] {
+  const own = platform === 'darwin' ? ['orca', APP_CLI] : platform === 'win32' ? ['orca'] : ['orca-ide']
+  return [...new Set(named ? [named, ...own] : own)]
+}
+
+export async function computerName(platform: string, hostname: string): Promise<string> {
+  const own = platform === 'darwin' ? ((await seams.run('/usr/sbin/scutil', ['--get', 'ComputerName'])) ?? '').trim() : ''
+  return (own || hostname.replace(/\.(local|lan|home)$/i, '')).slice(0, 80)
+}
+
+function machineCli() {
+  let known: string | null = null
+  return async (args: string[], timeoutMs = MACHINE_CLI_MS): Promise<unknown> => {
+    const names = known ? [known] : args[0] === 'host' ? cliNames(process.platform, process.env.ORCA_CLI_COMMAND) : []
+    for (const name of names) {
+      const out = await seams.run(name, args, { anyExit: true, timeoutMs })
+      if (out === null) continue
+      try {
+        const parsed: unknown = JSON.parse(out)
+        known = name
+        return parsed
+      } catch {
+        continue
+      }
+    }
     return null
   }
 }
@@ -297,6 +331,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true, prefs }
   })
 
+  const machines = createMachines({
+    call: (method, params) => (host && host.call ? host.call(method, params) : Promise.reject(new Error('no host.call'))),
+    cli: machineCli(),
+    load: () => orca.storage.get('machineTerminals'),
+    save: (list) => orca.storage.set('machineTerminals', list),
+    log
+  })
+  stopMachines = machines.stop
+  void machines.recover()
+  orca.panels.handle('machine.name', async () => ({ name: await computerName(process.platform, os.hostname()) }))
+  orca.panels.handle('machines.read', (input) => machines.read(typeof input?.open === 'string' ? input.open : null, String(input?.client ?? '').slice(0, 40)))
+  orca.panels.handle('machines.stats', (input) => machines.readFull(String(input?.machine ?? ''), { procs: input?.procs === true, details: input?.details === true, since: Number(input?.since) || 0, span: Number(input?.span) || 0, boot: typeof input?.boot === 'string' ? input.boot : undefined }))
+  orca.panels.handle('machines.stop', async (input) => {
+    await machines.leave(String(input?.client ?? '').slice(0, 40))
+    return { ok: true }
+  })
+
   orca.panels.handle('stats.read', async (input) => {
     lastPanelRead = Date.now()
     const out = await sampler.read(input ?? {})
@@ -362,5 +413,7 @@ export function deactivate(): void {
   timer = null
   if (trackTimer) clearInterval(trackTimer)
   trackTimer = null
+  if (stopMachines) void stopMachines()
+  stopMachines = null
   for (const done of [...waiting]) done(false)
 }
