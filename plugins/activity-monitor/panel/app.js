@@ -279,6 +279,7 @@
   }
 
   var MACHINES_POLL_MS = 2000
+  var CLIENT = Math.random().toString(36).slice(2)
   var machineTimer = null
   var machineBusy = false
   var machineData = null
@@ -297,7 +298,7 @@
   function machinesPoll() {
     if (!view.machines || view.paused || machineBusy || document.hidden || !api || !api.plugin) return
     machineBusy = true
-    api.plugin.request('machines.read', { open: target() || null }, { timeoutMs: 15000 }).then(function (r) {
+    api.plugin.request('machines.read', { open: target() || null, client: CLIENT }, { timeoutMs: 15000 }).then(function (r) {
       machineData = r
       machineError = ''
     }, function (e) {
@@ -311,7 +312,7 @@
   }
 
   function machinesStop() {
-    if (api && api.plugin) api.plugin.request('machines.stop', {}).then(null, function () {})
+    if (api && api.plugin) api.plugin.request('machines.stop', { client: CLIENT }).then(null, function () {})
   }
 
   function machinesOpen(on) {

@@ -315,3 +315,59 @@ test('full stats that stop arriving are hidden instead of going stale', async (t
   w.t += STALE_MS + 1
   assert.deepEqual(await w.m.readFull('server:env1', {}), { state: 'stale' })
 })
+
+test('a full view whose reader dies is reopened at once, but one that never answered waits', async (t) => {
+  const w = world({ hosts: [LOCAL, SERVER] })
+  t.after(() => w.m.stop())
+  const beat = async (ms) => {
+    w.t += ms
+    await w.m.read('server:env1')
+    await w.m.tick()
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+  }
+  const full = () => w.verb('terminal create').filter((a) => /gzipSync/.test(a.join(' '))).length
+  const cpus = (user) => [{ user, nice: 0, sys: 0, idle: 5000, irq: 0 }]
+  const fast = (at, user) => ({ kind: 'fast', at, os: 'darwin', cpus: cpus(user), total: 1e9, space: { blocks: 1, bsize: 1, bavail: 1, bfree: 1 }, out: { vm_stat: 'page size of 4096 bytes\nAnonymous pages: 5.\n' } })
+  const line = (id, block) => `~D,abcd1234,${id},0,1,${gzipSync(JSON.stringify(block)).toString('base64')}`
+  await beat(0)
+  w.lines = [line(1, { kind: 'rare', at: 0 }), line(2, fast(0, 0)), line(3, fast(2000, 100))]
+  await beat(2000)
+  assert.ok((await w.m.readFull('server:env1', {})).sample)
+  w.lines = []
+  for (let gone = 0; gone <= STALE_MS; gone += 2000) await beat(2000)
+  await beat(2000)
+  assert.equal(full(), 2)
+  for (let gone = 0; gone < DEAD_MS; gone += 2000) await beat(2000)
+  assert.equal(full(), 2)
+  await beat(2000)
+  await beat(RETRY_MS)
+  assert.equal(full(), 3)
+})
+
+test('two windows share a machine without reopening it, and each closes only its own', async () => {
+  const w = world({ hosts: [LOCAL, SERVER] })
+  for (let i = 0; i < 10; i++) {
+    await w.m.read('server:env1', 'one')
+    await flush()
+    await w.m.read(null, 'two')
+    await w.tick(1000)
+  }
+  assert.equal(w.verb('terminal create').length, 2)
+  await w.m.leave('two')
+  assert.equal(w.saved.length, 2)
+  await w.m.leave('one')
+  assert.deepEqual(w.saved, [])
+})
+
+test('leaving also closes a terminal that could not be closed earlier', async () => {
+  const w = world({ closeError: 'runtime_error', closeFails: true })
+  await w.see()
+  await w.tick()
+  w.hosts = [LOCAL, { ...SSH, connected: false }]
+  await w.tick(HOSTS_MS + 1)
+  assert.equal(w.saved.length, 1)
+  w.closeError = null
+  w.closeFails = false
+  await w.m.stop()
+  assert.deepEqual(w.saved, [])
+})

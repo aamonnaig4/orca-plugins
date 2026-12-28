@@ -112,3 +112,13 @@ test('Linux readings go through the Linux parsers', async () => {
   assert.equal(r.sample.net.iface, 'eth0')
   assert.equal(r.procs[0].name, 'postgres')
 })
+
+test('one damaged line does not block later readings, and a clock change is followed', async () => {
+  let now = 1_000_000
+  const feed = await started(() => now)
+  await feed.add(['~D,abcd1234,99999,0,1,AAAA'], 'abcd1234')
+  assert.equal(await feed.add(lines(3, fast(SKEW + 2000, 1, 1)), 'abcd1234'), 1)
+  now += 4000
+  await feed.add(lines(4, fast(SKEW - 600_000, 2, 2)), 'abcd1234')
+  assert.equal((await feed.read(ask)).sample.at, now)
+})

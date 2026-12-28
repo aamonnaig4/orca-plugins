@@ -23,6 +23,7 @@ export type FeedInput = NonNullable<Parameters<ReturnType<typeof createSampler>[
 const MAX_BLOCK = 32 * 1024 * 1024
 const MAX_PARTS = 5000
 const KEEP_OPEN = 8
+const MAX_DRIFT_MS = 15_000
 const KINDS = new Set(['rare', 'fast', 'procs', 'slow', 'sockets'])
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -109,7 +110,7 @@ export function createFeed(clock: () => number = Date.now) {
   }
 
   async function apply(block: Block): Promise<void> {
-    if (offset === null) offset = clock() - block.at
+    if (offset === null || Math.abs(clock() - block.at - offset) > MAX_DRIFT_MS) offset = clock() - block.at
     if (block.kind === 'fast' && !whole(block)) return
     for (const [key, text] of Object.entries(block.out)) out.set(key, text)
     files.set(block.kind, block.files)
@@ -144,7 +145,6 @@ export function createFeed(clock: () => number = Date.now) {
       return false
     }
     open.delete(id)
-    last = id
     let block: Block | null = null
     try {
       block = toBlock(JSON.parse(gunzipSync(Buffer.from(parts.join(''), 'base64'), { maxOutputLength: MAX_BLOCK }).toString('utf8')))
@@ -152,6 +152,7 @@ export function createFeed(clock: () => number = Date.now) {
       block = null
     }
     if (!block) return false
+    last = id
     const good = block
     chain = chain.then(() => apply(good)).catch(() => undefined)
     return good.kind === 'fast'

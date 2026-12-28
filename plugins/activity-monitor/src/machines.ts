@@ -10,6 +10,7 @@ export type MachinesView = { ready: boolean; error: string; machines: MachineVie
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>
 type Cli = (args: string[], timeoutMs?: number) => Promise<unknown>
 type Saved = { kind: 'ssh' | 'server'; hostId: string; terminalId: string; at: number; full?: boolean }
+type Lease = { open: string | null; at: number }
 type Host = { id: string; hostId: string; name: string; kind: 'ssh' | 'server'; platform: string | null; connected: boolean }
 type Entry = {
   host: Host
@@ -95,32 +96,43 @@ export function createMachines(deps: MachinesDeps) {
   const entries = new Map<string, Entry>()
   const owned = new Map<string, Saved>()
   let timer: ReturnType<typeof setInterval> | null = null
-  let askedAt = -Infinity
   let hostsAt = -Infinity
   let listing: Promise<void> | null = null
   let ready = false
   let error = ''
   let watching = false
-  let deep: Entry | null = null
+  const deep = new Map<string, Entry>()
+  const leases = new Map<string, Lease>()
 
   function blank(host: Host, feed: Feed | null): Entry {
     return { host, state: 'starting', terminalId: null, nonce: '', frames: [], freshAt: 0, startedAt: 0, retryAt: 0, readAt: 0, misses: 0, busy: false, feed, cursor: 0 }
   }
 
   function current(entry: Entry): boolean {
-    return watching && (entry.feed ? deep === entry : entries.get(entry.host.id) === entry)
+    return watching && (entry.feed ? deep.get(entry.host.id) === entry : entries.get(entry.host.id) === entry)
   }
 
-  function focus(id: string | null): Promise<unknown> {
-    if (deep && deep.host.id === id) return Promise.resolve()
-    const old = deep
-    deep = null
-    const closed = old ? drop(old) : Promise.resolve()
-    const entry = id ? entries.get(id) : undefined
-    if (!entry) return closed
-    deep = blank(entry.host, createFeed(now))
-    void step(deep)
-    return closed
+  function live(): Lease[] {
+    for (const [client, lease] of leases) if (now() - lease.at > IDLE_MS) leases.delete(client)
+    return [...leases.values()]
+  }
+
+  function settle(): Promise<unknown> {
+    const wanted = new Set(live().map((lease) => lease.open))
+    const closing: Promise<unknown>[] = []
+    for (const [id, entry] of deep) {
+      if (wanted.has(id) && entries.has(id)) continue
+      deep.delete(id)
+      closing.push(drop(entry))
+    }
+    for (const id of wanted) {
+      const entry = id ? entries.get(id) : undefined
+      if (!entry || deep.has(entry.host.id)) continue
+      const full = blank(entry.host, createFeed(now))
+      deep.set(entry.host.id, full)
+      void step(full)
+    }
+    return Promise.all(closing)
   }
 
   function persist(): Promise<unknown> {
@@ -165,14 +177,14 @@ export function createMachines(deps: MachinesDeps) {
     for (const [id, entry] of entries) {
       if (seen.has(id)) continue
       entries.delete(id)
-      if (deep?.host.id === id) void focus(null)
       void drop(entry)
     }
     for (const host of hosts) {
       const entry = entries.get(host.id)
       if (!entry) entries.set(host.id, blank(host, null))
       else entry.host = host
-      if (deep?.host.id === host.id) deep.host = host
+      const full = deep.get(host.id)
+      if (full) full.host = host
     }
   }
 
@@ -291,7 +303,11 @@ export function createMachines(deps: MachinesDeps) {
     } else if (now() - entry.startedAt > FULL_RENEW_MS) {
       entry.retryAt = 0
       await drop(entry)
-    } else if (entry.misses >= MAX_MISSES || now() - (entry.freshAt || entry.startedAt) > DEAD_MS) {
+    } else if (entry.freshAt && (entry.misses >= MAX_MISSES || now() - entry.freshAt > STALE_MS)) {
+      entry.state = 'starting'
+      entry.retryAt = 0
+      await drop(entry)
+    } else if (entry.misses >= MAX_MISSES || now() - entry.startedAt > DEAD_MS) {
       entry.state = 'failed'
       entry.retryAt = now() + RETRY_MS
       await drop(entry)
@@ -350,34 +366,35 @@ export function createMachines(deps: MachinesDeps) {
 
   async function tick(): Promise<void> {
     if (!watching) return
-    if (now() - askedAt > IDLE_MS) return stop()
+    if (!live().length) return stop()
     if (now() - hostsAt > HOSTS_MS) await listHosts()
     if (!watching) return
-    await Promise.all([...entries.values(), ...(deep ? [deep] : [])].map(step))
+    void settle()
+    await Promise.all([...entries.values(), ...deep.values()].map(step))
   }
 
-  function fullState(): MachineState | 'summary' {
-    if (!deep) return 'starting'
-    if (deep.feed?.missing()) return 'summary'
-    return deep.freshAt && now() - deep.freshAt > STALE_MS ? 'stale' : deep.state
+  function fullState(entry: Entry): MachineState | 'summary' {
+    if (entry.feed?.missing()) return 'summary'
+    return entry.state === 'live' && now() - entry.freshAt > STALE_MS ? 'stale' : entry.state
   }
 
   async function readFull(id: string, input: FeedInput) {
-    askedAt = now()
-    const state = deep?.host.id === id ? fullState() : 'starting'
-    const stats = state === 'live' ? await deep?.feed?.read(input) : null
+    const entry = deep.get(id)
+    const state = entry ? fullState(entry) : 'starting'
+    const stats = state === 'live' ? await entry?.feed?.read(input) : null
     return stats ?? { state }
   }
 
   function view(entry: Entry): MachineView {
     const { id, name, kind, platform } = entry.host
+    const full = deep.get(id)
     const old = entry.state === 'live' && now() - entry.freshAt > STALE_MS
     const state = old ? 'stale' : entry.state
-    return { id, name, kind, platform: entry.frames[0]?.platform ?? platform, state, sample: state === 'live' ? sampleOf(entry.frames) : null, ...(deep?.host.id === id ? { full: fullState() } : {}) }
+    return { id, name, kind, platform: entry.frames[0]?.platform ?? platform, state, sample: state === 'live' ? sampleOf(entry.frames) : null, ...(full ? { full: fullState(full) } : {}) }
   }
 
-  async function read(open: string | null = null): Promise<MachinesView> {
-    askedAt = now()
+  async function read(open: string | null = null, client = ''): Promise<MachinesView> {
+    leases.set(client, { open, at: now() })
     if (!watching) {
       watching = true
       hostsAt = -Infinity
@@ -385,20 +402,29 @@ export function createMachines(deps: MachinesDeps) {
       await listHosts()
       void tick()
     }
-    void focus(open)
+    void settle()
     return { ready, error, machines: [...entries.values()].map(view) }
+  }
+
+  async function leave(client: string): Promise<void> {
+    leases.delete(client)
+    if (live().length) await settle()
+    else await stop()
   }
 
   async function stop(): Promise<void> {
     watching = false
     if (timer) clearInterval(timer)
     timer = null
-    const closed = focus(null)
+    leases.clear()
+    const mine = [...owned.values()]
+    const closed = settle()
     await Promise.all([closed, ...[...entries.values()].map((entry) => {
       entry.state = 'starting'
       entry.retryAt = 0
       return drop(entry)
     })])
+    await Promise.all(mine.filter((saved) => owned.has(saved.terminalId)).map(close))
   }
 
   async function recover(): Promise<void> {
@@ -409,5 +435,5 @@ export function createMachines(deps: MachinesDeps) {
     await Promise.all(left.map(close))
   }
 
-  return { read, readFull, stop, tick, recover }
+  return { read, readFull, leave, stop, tick, recover }
 }
