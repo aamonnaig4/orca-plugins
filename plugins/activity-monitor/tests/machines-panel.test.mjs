@@ -14,7 +14,22 @@ const withBox = (over, open = null) => ctx({ remote: { ready: true, error: '', m
 test('the list shows this computer and explains itself when there is no other machine', () => {
   const html = M.view(ctx())
   assert.match(html, /This computer/)
-  assert.match(html, /No other machines in Orca yet/)
+  assert.match(html, /Add another computer/)
+  assert.match(html, /Connections work one way/)
+})
+
+test('the steps to add a machine stay one click away once there is one', () => {
+  const list = M.view(withBox())
+  assert.match(list, /data-machine="add"/)
+  assert.ok(!list.includes('Add another computer'))
+  const page = M.view(withBox({}, 'add'))
+  assert.match(page, /Add another computer/)
+  assert.match(page, /data-mback/)
+})
+
+test('a machine that is not connected says where to connect it', () => {
+  assert.match(M.view(withBox({ state: 'offline', sample: null }, 'ssh:box')), /Settings → SSH hosts/)
+  assert.match(M.view(withBox({ state: 'offline', sample: null, kind: 'server' }, 'ssh:box')), /Settings → Remote Orca Servers/)
 })
 
 test('machine and process names are escaped', () => {

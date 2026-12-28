@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMachines, DEAD_MS, HOSTS_MS, IDLE_MS, KEEP_MS, parseHosts, RETRY_MS, STALE_MS } from '../src/machines.ts'
+import { createMachines, DEAD_MS, HOSTS_MS, IDLE_MS, KEEP_MS, parseHosts, RETRY_MS, SETUP_RETRY_MS, STALE_MS } from '../src/machines.ts'
 
 const SSH = { kind: 'ssh', id: 'box 1', name: 'Box', platform: 'linux', connected: true }
 const SERVER = { kind: 'environment', id: 'env1', name: 'Laptop', platform: 'darwin' }
@@ -240,4 +240,27 @@ test('a long visit swaps the terminal before its script runs out', async (t) => 
   assert.equal(w.created, 2)
   await w.tick(2000)
   assert.equal((await w.see()).state, 'live')
+})
+
+test('a machine added while the page is open shows up within ten seconds', async (t) => {
+  const w = world({ hosts: [LOCAL] })
+  t.after(() => w.m.stop())
+  assert.equal(await w.see(), undefined)
+  w.hosts = [LOCAL, SSH]
+  await w.tick(10_001)
+  assert.equal((await w.see()).name, 'Box')
+})
+
+test('a first workspace or a server coming back is noticed within ten seconds', async (t) => {
+  const there = [{ id: 'there', kind: 'worktree', hostId: 'ssh:box%201' }]
+  for (const [over, state, fix] of [[{ workspaces: [] }, 'empty', { workspaces: there }], [{ hosts: [SERVER], down: true }, 'offline', { down: false }]]) {
+    const w = world(over)
+    t.after(() => w.m.stop())
+    await w.see()
+    assert.equal((await w.see()).state, state)
+    Object.assign(w, fix)
+    await w.tick(SETUP_RETRY_MS)
+    await w.tick()
+    assert.equal((await w.see()).state, 'live')
+  }
 })

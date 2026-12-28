@@ -22,6 +22,20 @@ panel ──► plugin worker ──► Orca ──► background terminal on th
   └────────── numbers ◄──────────────────┘
 ```
 
+### Connect another computer
+
+The same steps are in the panel: open the machines page and click **Add a machine**.
+
+1. On the **other** computer, open Orca with at least one project in it.
+2. There, go to **Settings → Remote Orca Servers** and click **Share** next to **Share this computer**. Choose **Another device**, pick an address this computer can reach (with Tailscale on both, the one starting with `100.`), click **Create link** and copy the **Access link** (not the Browser link). Treat it like a password: it gives access to that computer's Orca.
+3. On **this** computer, go to **Settings → Remote Orca Servers**, click **Add server** and paste the link. The computer shows up in the panel within a few seconds.
+
+Connections work one way. If the other computer can already see this one, it still has to share its own link before you can see it here. To see each from the other, do the steps once in each direction.
+
+For an SSH host, add it in **Settings → SSH hosts**, then open a project on it.
+
+### Good to know
+
 - Each connected machine needs at least one Orca workspace, because the stats script runs in a terminal there. You will see an **Activity Monitor stats** tab in that workspace while the page is open.
 - The terminals close when you leave the page, pause, or close the panel (within about 15 seconds). If Orca quits first or the connection drops, leftovers are closed when the plugin or the connection comes back, and the script ends by itself after 600 readings, roughly half an hour.
 - Nothing is opened on a machine that is not connected. If a machine stops answering for 20 seconds its numbers are hidden instead of going stale.

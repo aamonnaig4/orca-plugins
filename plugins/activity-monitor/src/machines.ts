@@ -35,9 +35,10 @@ export type MachinesDeps = {
 
 export const TICK_MS = 2000
 export const IDLE_MS = 15_000
-export const HOSTS_MS = 30_000
+export const HOSTS_MS = 10_000
 export const SERVER_READ_MS = 5000
 export const RETRY_MS = 30_000
+export const SETUP_RETRY_MS = 10_000
 export const STALE_MS = 20_000
 export const DEAD_MS = 60_000
 const CREATE_TIMEOUT_MS = 30_000
@@ -175,10 +176,12 @@ export function createMachines(deps: MachinesDeps) {
     const workspaceId = await findWorkspace(host)
     if (workspaceId === undefined) {
       entry.state = host.kind === 'server' ? 'offline' : 'failed'
+      if (host.kind === 'server') entry.retryAt = now() + SETUP_RETRY_MS
       return
     }
     if (workspaceId === null) {
       entry.state = 'empty'
+      entry.retryAt = now() + SETUP_RETRY_MS
       return
     }
     const left = [...owned.values()].filter((saved) => saved.kind === host.kind && saved.hostId === host.hostId)
@@ -257,6 +260,7 @@ export function createMachines(deps: MachinesDeps) {
       if (entry.host.platform === 'win32') entry.state = 'unsupported'
       else if (!entry.host.connected) {
         entry.state = 'offline'
+        entry.retryAt = 0
         await drop(entry)
       } else if (entry.terminalId) await pull(entry)
       else if (now() >= entry.retryAt) await start(entry)

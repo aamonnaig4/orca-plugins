@@ -351,3 +351,8 @@ body {
 .mbh b { margin-left: auto; font-weight: 600; white-space: nowrap; }
 .hs.snug .pips { gap: 2px; }
 .hs.snug .pips i { width: 7px; }
+.mguide { display: flex; flex-direction: column; gap: 10px; line-height: 1.45; }
+.mstep { display: flex; flex-direction: column; gap: 4px; }
+.msteps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.madd { align-self: flex-start; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: calc(11px * var(--ts, 1)); }
+.madd:hover, .madd:focus-visible { background: var(--accent); }
