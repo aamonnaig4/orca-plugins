@@ -14,7 +14,7 @@ A live system monitor in Orca's right sidebar: CPU cores, memory, network, disk,
 
 ## Your other machines
 
-The machines button in the footer lists this computer and every SSH host and remote Orca server you have added to Orca, with live CPU and memory. Click one for its network, disk and top processes.
+The footer shows the name of the computer you are looking at. Click it to list this computer and every SSH host and remote Orca server you have added to Orca, with live CPU and memory. Click one for its network, disk and top processes.
 
 ```text
 panel ──► plugin worker ──► Orca ──► background terminal on the other machine

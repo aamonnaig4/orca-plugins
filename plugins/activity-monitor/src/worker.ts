@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import os from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createSampler } from './sampler.ts'
 import { clampCritAt, CRIT_AT, type Level } from './health.ts'
@@ -82,6 +83,11 @@ const MACHINE_CLI_MS = 10_000
 export function cliNames(platform: string, named: string | undefined): string[] {
   const own = platform === 'darwin' ? ['orca', APP_CLI] : platform === 'win32' ? ['orca'] : ['orca-ide']
   return [...new Set(named ? [named, ...own] : own)]
+}
+
+export async function computerName(platform: string, hostname: string): Promise<string> {
+  const own = platform === 'darwin' ? ((await seams.run('/usr/sbin/scutil', ['--get', 'ComputerName'])) ?? '').trim() : ''
+  return (own || hostname.replace(/\.(local|lan|home)$/i, '')).slice(0, 80)
 }
 
 function machineCli() {
@@ -334,6 +340,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
   stopMachines = machines.stop
   void machines.recover()
+  orca.panels.handle('machine.name', async () => ({ name: await computerName(process.platform, os.hostname()) }))
   orca.panels.handle('machines.read', () => machines.read())
   orca.panels.handle('machines.stop', async () => {
     await machines.stop()

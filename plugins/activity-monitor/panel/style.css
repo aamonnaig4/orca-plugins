@@ -356,3 +356,11 @@ body {
 .msteps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 .madd { align-self: flex-start; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: calc(11px * var(--ts, 1)); }
 .madd:hover, .madd:focus-visible { background: var(--accent); }
+.who { flex: 0 0 auto; max-width: 120px; height: 24px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 7px; border: 1px solid var(--border); border-radius: 6px; font-size: calc(11px * var(--ts, 1)); font-weight: 600; }
+.who span { overflow: hidden; text-overflow: ellipsis; }
+.who:hover { background: var(--accent); }
+.who .ico { display: none; }
+.top.trim .who { max-width: 66px; padding: 0 5px; }
+.top.cut .who { width: 26px; padding: 0; justify-content: center; border-color: transparent; color: var(--muted); }
+.top.cut .who span { display: none; }
+.top.cut .who .ico { display: block; width: 15px; height: 15px; }

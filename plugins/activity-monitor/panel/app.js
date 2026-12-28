@@ -260,6 +260,16 @@
   var machineBusy = false
   var machineData = null
   var machineError = ''
+  var machineName = ''
+
+  function readName() {
+    if (!api || !api.plugin) return
+    api.plugin.request('machine.name', {}).then(function (r) {
+      machineName = r && typeof r.name === 'string' ? r.name : ''
+      if (machineName) render()
+    }, function () {})
+  }
+
 
   function machinesPoll() {
     if (!view.machines || view.paused || machineBusy || document.hidden || !api || !api.plugin) return
@@ -300,6 +310,7 @@
   function machinesView() {
     return Machines.view({
       local: data.sample,
+      name: machineName,
       remote: machineData,
       error: machineError,
       open: view.machine,
@@ -934,7 +945,18 @@
     if (over(hq)) hq.classList.add('short')
     if (over(hs) || over(hq)) hs.classList.add('snug')
     if (over(hs) || over(hq)) hs.classList.add('tight')
+    if (over(hs) || over(hq)) top.classList.add('trim')
+    if (over(hs) || over(hq)) {
+      top.classList.add('cut')
+      hs.classList.remove('tight')
+      if (over(hs) || over(hq)) hs.classList.add('tight')
+    }
     if (over(hs) || over(hq)) top.classList.add('slim')
+  }
+
+  function whoButton() {
+    var full = machineName || 'This computer'
+    return '<a class="who" data-machines tabindex="0" title="' + esc(full) + '. Click for your other machines." aria-label="' + esc(full) + ', your machines"><span>' + esc(Machines.short(full)) + '</span>' + icon('machines') + '</a>'
   }
 
   function stepper() {
@@ -1086,11 +1108,11 @@
       top = '<div class="top"><b class="stitle">Settings</b><a class="ib on" data-gear title="Close settings" aria-label="Close settings" tabindex="0">' + icon('x') + '</a></div>'
       body = settingsView()
     } else if (view.machines) {
-      top = '<div class="top"><b class="stitle">Machines</b><a class="ib push" data-pause title="' + (view.paused ? 'Resume' : 'Pause') + '" tabindex="0">' + icon(view.paused ? 'play' : 'pause') + '</a><a class="ib on" data-machines title="Close machines" aria-label="Close machines" tabindex="0">' + icon('x') + '</a></div>'
+      top = '<div class="top"><b class="stitle">' + esc(Machines.title(view.machine, machineData)) + '</b><a class="ib push" data-pause title="' + (view.paused ? 'Resume' : 'Pause') + '" tabindex="0">' + icon(view.paused ? 'play' : 'pause') + '</a><a class="ib on" data-machines title="Close machines" aria-label="Close machines" tabindex="0">' + icon('x') + '</a></div>'
       body = machinesView()
     } else {
       var lv = data.health && data.sample ? data.health.level : 'ok'
-      top = (healthToast() || cleanupToast()) + '<div class="top lv-' + lv + '">' + healthStrip() + ratePill() + '<a class="ib" data-machines title="Your machines" aria-label="Your machines" tabindex="0">' + icon('machines') + '</a>' + cleanupButton() + '<a class="ib" data-pause title="' + (view.paused ? 'Resume' : 'Pause') + '" tabindex="0">' + icon(view.paused ? 'play' : 'pause') +
+      top = (healthToast() || cleanupToast()) + '<div class="top lv-' + lv + '">' + whoButton() + healthStrip() + ratePill() + cleanupButton() + '<a class="ib" data-pause title="' + (view.paused ? 'Resume' : 'Pause') + '" tabindex="0">' + icon(view.paused ? 'play' : 'pause') +
         '</a><a class="ib" data-gear title="Settings" tabindex="0">' + icon('gear') + '</a></div>'
       if (!data.sample) {
         body = '<div class="note">' + esc(view.error || (api ? 'Reading your system…' : 'Open this panel in Orca.')) + '</div>'
@@ -1853,5 +1875,6 @@
   render()
   syncPrefs()
   schedule()
+  readName()
   cleanupRead()
 })()

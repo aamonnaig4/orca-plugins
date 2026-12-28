@@ -74,3 +74,22 @@ test('the worker answers the machines page through Orca and opens nothing before
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
+
+test('the footer names the computer without its owner and the open machine in full', () => {
+  assert.equal(M.short('Sam’s MacBook Pro'), 'MacBook Pro')
+  assert.equal(M.short("Sam's Mac mini"), 'Mac mini')
+  assert.equal(M.short('build-box'), 'build-box')
+  const remote = { machines: [box({ name: 'Box' })] }
+  assert.equal(M.title('ssh:box', remote), 'Box')
+  assert.equal(M.title(null, remote), 'Machines')
+  assert.equal(M.title('ssh:gone', null), 'Machines')
+  assert.ok(!M.view(ctx({ name: '<img>' })).includes('<img>'))
+})
+
+test('the computer name comes from macOS and falls back to the host name', async () => {
+  main.seams.run = async () => 'Studio Mac\n'
+  assert.equal(await main.computerName('darwin', 'x.local'), 'Studio Mac')
+  main.seams.run = async () => null
+  assert.equal(await main.computerName('darwin', 'x.local'), 'x')
+  assert.equal(await main.computerName('linux', 'build-box'), 'build-box')
+})

@@ -39,7 +39,7 @@
   function list(ctx) {
     var r = ctx.remote
     var local = ctx.local ? { cpu: ctx.local.total, memory: ctx.local.memory } : null
-    var html = '<div class="mlist">' + row(LOCAL, 'This computer', 'Open the full view', local, 'Reading…', ctx)
+    var html = '<div class="mlist">' + row(LOCAL, ctx.name || 'This computer', ctx.name ? 'This computer' : 'Open the full view', local, 'Reading…', ctx)
     var error = ctx.error || (r && r.error)
     if (r) html += r.machines.map(function (m) { return row(m.id, m.name, sub(m), m.sample, stateOf(m)[0], ctx) }).join('')
     html += '</div>'
@@ -97,11 +97,21 @@
     return head + html + top(['Top by CPU', 'CPU'], s.byCpu, Fmt.cpu) + top(['Top by memory', 'Mem'], s.byMem, Fmt.memSize)
   }
 
+  function short(name) {
+    return String(name).replace(/^.+['’]s\s+(?=\S)/, '')
+  }
+
+  function title(open, remote) {
+    if (open === ADD) return 'Add a machine'
+    var m = open && remote && remote.machines.filter(function (x) { return x.id === open })[0]
+    return m ? m.name : 'Machines'
+  }
+
   function view(ctx) {
     if (ctx.open === ADD) return '<div class="mv">' + guidePage(ctx) + '</div>'
     var open = ctx.open && ctx.remote && ctx.remote.machines.filter(function (m) { return m.id === ctx.open })[0]
     return '<div class="mv">' + (open ? detail(open, ctx) : list(ctx)) + '</div>'
   }
 
-  root.AMMachines = { LOCAL: LOCAL, view: view }
+  root.AMMachines = { LOCAL: LOCAL, view: view, short: short, title: title }
 })(typeof globalThis !== 'undefined' ? globalThis : this)
