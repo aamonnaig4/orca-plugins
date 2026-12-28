@@ -74,6 +74,8 @@ export type SamplerOptions = {
   space?: (path: string) => Promise<Space | null>
   settle?: number
   clock?: () => number
+  now?: () => number
+  manual?: boolean
   selfPids?: number[]
 }
 
@@ -128,6 +130,7 @@ export function createSampler(options: SamplerOptions = {}) {
   let pending: Promise<Sample> | null = null
   let seq = 0
   const clock = options.clock ?? Date.now
+  const now = options.now ?? Date.now
   const history = createHistory(clock)
   let recording = true
   let lastRead = -Infinity
@@ -141,6 +144,10 @@ export function createSampler(options: SamplerOptions = {}) {
   const wattsLog: { at: number; watts: number }[] = []
   const details = background<Details>(() => provider.details(energy, sockets), () => Math.max(provider.detailsEvery, interval * 0.9))
 
+  function prime(): void {
+    previous = { at: now(), cpus: cpus(), net: null, disk: null }
+  }
+
   async function take(): Promise<Sample> {
     if (!cores) {
       const [info, n] = await Promise.all([provider.info(), provider.note()])
@@ -148,37 +155,38 @@ export function createSampler(options: SamplerOptions = {}) {
       note = n
     }
     if (!previous) {
-      previous = { at: Date.now(), cpus: cpus(), net: null, disk: null }
+      prime()
       await wait(settle)
     }
-    const at = Date.now()
-    const now = cpus()
+    const before = previous as NonNullable<typeof previous>
+    const at = now()
+    const times = cpus()
     const [raw, fs] = await Promise.all([provider.read(), space(provider.diskPath)])
-    const seconds = (at - previous.at) / 1000
-    const all = coreLoads(previous.cpus, now, provider.countIrq)
+    const seconds = (at - before.at) / 1000
+    const all = coreLoads(before.cpus, times, provider.countIrq)
     const loads = cores.map((core) => all[core.index] ?? 0)
     const total = loads.length ? loads.reduce((a, b) => a + b, 0) / loads.length : 0
     const netKey = raw.net ? raw.net.iface ?? '*' : ''
-    const sameNet = previous.net && previous.net.key === netKey
+    const sameNet = before.net && before.net.key === netKey
     const packets = raw.packets ?? null
     const net = raw.net
       ? {
-          down: sameNet ? rate(previous.net?.rx, raw.net.rx, seconds) : null,
-          up: sameNet ? rate(previous.net?.tx, raw.net.tx, seconds) : null,
+          down: sameNet ? rate(before.net?.rx, raw.net.rx, seconds) : null,
+          up: sameNet ? rate(before.net?.tx, raw.net.tx, seconds) : null,
           ...raw.net,
           packetsIn: packets ? packets.in : null,
           packetsOut: packets ? packets.out : null,
-          packetsInRate: sameNet && packets ? rate(previous.net?.pin ?? undefined, packets.in, seconds) : null,
-          packetsOutRate: sameNet && packets ? rate(previous.net?.pout ?? undefined, packets.out, seconds) : null
+          packetsInRate: sameNet && packets ? rate(before.net?.pin ?? undefined, packets.in, seconds) : null,
+          packetsOutRate: sameNet && packets ? rate(before.net?.pout ?? undefined, packets.out, seconds) : null
         }
       : null
     const io = raw.disk
     const ops = raw.ops ?? null
-    const sameDisk = io && previous.disk && previous.disk.devices === io.devices
+    const sameDisk = io && before.disk && before.disk.devices === io.devices
     const disk = fs || io
       ? {
-          read: sameDisk ? rate(previous.disk?.read, io?.read, seconds) : null,
-          write: sameDisk ? rate(previous.disk?.write, io?.write, seconds) : null,
+          read: sameDisk ? rate(before.disk?.read, io?.read, seconds) : null,
+          write: sameDisk ? rate(before.disk?.write, io?.write, seconds) : null,
           total: fs ? fs.blocks * fs.bsize : 0,
           used: fs ? Math.max(0, fs.blocks - fs.bfree) * fs.bsize : 0,
           free: fs ? fs.bavail * fs.bsize : 0,
@@ -187,14 +195,14 @@ export function createSampler(options: SamplerOptions = {}) {
           writeBytes: io ? io.write : null,
           readOps: ops ? ops.in : null,
           writeOps: ops ? ops.out : null,
-          readOpsRate: sameDisk && ops ? rate(previous.disk?.rops ?? undefined, ops.in, seconds) : null,
-          writeOpsRate: sameDisk && ops ? rate(previous.disk?.wops ?? undefined, ops.out, seconds) : null
+          readOpsRate: sameDisk && ops ? rate(before.disk?.rops ?? undefined, ops.in, seconds) : null,
+          writeOpsRate: sameDisk && ops ? rate(before.disk?.wops ?? undefined, ops.out, seconds) : null
         }
       : null
-    const split = cpuSplit(previous.cpus, now)
+    const split = cpuSplit(before.cpus, times)
     previous = {
       at,
-      cpus: now,
+      cpus: times,
       net: raw.net ? { rx: raw.net.rx, tx: raw.net.tx, key: netKey, pin: packets ? packets.in : null, pout: packets ? packets.out : null } : null,
       disk: io ? { ...io, rops: ops ? ops.in : null, wops: ops ? ops.out : null } : null
     }
@@ -284,7 +292,7 @@ export function createSampler(options: SamplerOptions = {}) {
     interval = Math.min(10000, Math.max(100, Number(input.interval) || 1000))
     energy = input.energy === true
     sockets = input.sockets !== false
-    if (!latest || Date.now() - latest.at >= interval * 0.7) latest = await next()
+    if (!latest || (!options.manual && Date.now() - latest.at >= interval * 0.7)) latest = await next()
     const wantList = input.procs || input.details
     const [list, extra] = await Promise.all([wantList ? procs.ready() : null, input.details ? details.ready() : null])
     const sample = { ...latest, counts: counts(list, extra) }
@@ -293,6 +301,10 @@ export function createSampler(options: SamplerOptions = {}) {
     const since = input.boot === boot ? Number(input.since) || 0 : 0
     const points = windowed ? history.window(span, WINDOW_POINTS) : history.since(since).slice(-HISTORY)
     return { boot, sample, health: health.snapshot(), procs: input.procs ? merge(list, extra) : null, history: points, windowed }
+  }
+
+  async function push(): Promise<void> {
+    latest = await next()
   }
 
   async function pulse(): Promise<void> {
@@ -349,5 +361,5 @@ export function createSampler(options: SamplerOptions = {}) {
     return provider.quit(pid, force)
   }
 
-  return { read, quit, pulse, setRecording, setCritAt, suspects, onAlert, listProcs, inspect, guard, health: () => health.snapshot() }
+  return { read, quit, pulse, prime, push, setRecording, setCritAt, suspects, onAlert, listProcs, inspect, guard, health: () => health.snapshot() }
 }

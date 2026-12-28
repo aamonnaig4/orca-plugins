@@ -1,13 +1,15 @@
+import { collectorCommand, FULL_MS } from './collector.ts'
+import { createFeed, type Feed, type FeedInput } from './feed.ts'
 import { parseFrames, sampleOf, type RemoteFrame, type RemoteSample } from './remote.ts'
 import { MAX_FRAMES, remoteScript } from './remote-script.ts'
 
 export type MachineState = 'starting' | 'live' | 'offline' | 'empty' | 'unsupported' | 'stale' | 'failed'
-export type MachineView = { id: string; name: string; kind: 'ssh' | 'server'; platform: string | null; state: MachineState; sample: RemoteSample | null }
+export type MachineView = { id: string; name: string; kind: 'ssh' | 'server'; platform: string | null; state: MachineState; sample: RemoteSample | null; full?: MachineState | 'summary' }
 export type MachinesView = { ready: boolean; error: string; machines: MachineView[] }
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>
 type Cli = (args: string[], timeoutMs?: number) => Promise<unknown>
-type Saved = { kind: 'ssh' | 'server'; hostId: string; terminalId: string; at: number }
+type Saved = { kind: 'ssh' | 'server'; hostId: string; terminalId: string; at: number; full?: boolean }
 type Host = { id: string; hostId: string; name: string; kind: 'ssh' | 'server'; platform: string | null; connected: boolean }
 type Entry = {
   host: Host
@@ -21,6 +23,8 @@ type Entry = {
   readAt: number
   misses: number
   busy: boolean
+  feed: Feed | null
+  cursor: number
 }
 
 export type MachinesDeps = {
@@ -37,6 +41,8 @@ export const TICK_MS = 2000
 export const IDLE_MS = 15_000
 export const HOSTS_MS = 10_000
 export const SERVER_READ_MS = 5000
+export const FULL_READ_MS = 1500
+export const FULL_RENEW_MS = FULL_MS - 60_000
 export const RETRY_MS = 30_000
 export const SETUP_RETRY_MS = 10_000
 export const STALE_MS = 20_000
@@ -48,6 +54,8 @@ const MAX_MISSES = 3
 const RENEW_AT = MAX_FRAMES - 10
 export const KEEP_MS = 60 * 60_000
 const GONE = new Set(['terminal_handle_stale', 'terminal_not_found', 'terminal_exited', 'terminal_gone', 'tab_not_found'])
+const FULL_READ_LINES = 2000
+const FULL_READ_PAGES = 4
 const TITLE = 'Activity Monitor stats'
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
@@ -76,7 +84,7 @@ function parseSaved(raw: unknown): Saved[] {
   return rows(raw).flatMap((r) => {
     const hostId = str(r.hostId)
     const terminalId = str(r.terminalId)
-    return hostId && terminalId && (r.kind === 'ssh' || r.kind === 'server') ? [{ kind: r.kind, hostId, terminalId, at: typeof r.at === 'number' ? r.at : 0 }] : []
+    return hostId && terminalId && (r.kind === 'ssh' || r.kind === 'server') ? [{ kind: r.kind, hostId, terminalId, at: typeof r.at === 'number' ? r.at : 0, ...(r.full === true ? { full: true } : {}) }] : []
   })
 }
 
@@ -93,6 +101,27 @@ export function createMachines(deps: MachinesDeps) {
   let ready = false
   let error = ''
   let watching = false
+  let deep: Entry | null = null
+
+  function blank(host: Host, feed: Feed | null): Entry {
+    return { host, state: 'starting', terminalId: null, nonce: '', frames: [], freshAt: 0, startedAt: 0, retryAt: 0, readAt: 0, misses: 0, busy: false, feed, cursor: 0 }
+  }
+
+  function current(entry: Entry): boolean {
+    return watching && (entry.feed ? deep === entry : entries.get(entry.host.id) === entry)
+  }
+
+  function focus(id: string | null): Promise<unknown> {
+    if (deep && deep.host.id === id) return Promise.resolve()
+    const old = deep
+    deep = null
+    const closed = old ? drop(old) : Promise.resolve()
+    const entry = id ? entries.get(id) : undefined
+    if (!entry) return closed
+    deep = blank(entry.host, createFeed(now))
+    void step(deep)
+    return closed
+  }
 
   function persist(): Promise<unknown> {
     return deps.save([...owned.values()]).catch(() => undefined)
@@ -136,12 +165,14 @@ export function createMachines(deps: MachinesDeps) {
     for (const [id, entry] of entries) {
       if (seen.has(id)) continue
       entries.delete(id)
+      if (deep?.host.id === id) void focus(null)
       void drop(entry)
     }
     for (const host of hosts) {
       const entry = entries.get(host.id)
-      if (!entry) entries.set(host.id, { host, state: 'starting', terminalId: null, nonce: '', frames: [], freshAt: 0, startedAt: 0, retryAt: 0, readAt: 0, misses: 0, busy: false })
+      if (!entry) entries.set(host.id, blank(host, null))
       else entry.host = host
+      if (deep?.host.id === host.id) deep.host = host
     }
   }
 
@@ -184,23 +215,23 @@ export function createMachines(deps: MachinesDeps) {
       entry.retryAt = now() + SETUP_RETRY_MS
       return
     }
-    const left = [...owned.values()].filter((saved) => saved.kind === host.kind && saved.hostId === host.hostId)
+    const left = [...owned.values()].filter((saved) => saved.kind === host.kind && saved.hostId === host.hostId && saved.full === (entry.feed ? true : undefined))
     if ((await Promise.all(left.map(close))).includes(false)) {
       entry.state = 'failed'
       return
     }
-    if (!watching || entries.get(host.id) !== entry) return
+    if (!current(entry)) return
     entry.state = 'starting'
     const tag = nonce()
-    const terminalId = await open(host, workspaceId, remoteScript(tag)).catch(() => null)
+    const terminalId = await open(host, workspaceId, entry.feed ? collectorCommand(tag) : remoteScript(tag)).catch(() => null)
     if (!terminalId) {
       entry.state = 'failed'
       return
     }
-    const saved: Saved = { kind: host.kind, hostId: host.hostId, terminalId, at: now() }
+    const saved: Saved = { kind: host.kind, hostId: host.hostId, terminalId, at: now(), ...(entry.feed ? { full: true } : {}) }
     owned.set(terminalId, saved)
     await persist()
-    if (!watching || entries.get(host.id) !== entry) {
+    if (!current(entry)) {
       await close(saved)
       return
     }
@@ -211,6 +242,8 @@ export function createMachines(deps: MachinesDeps) {
     entry.startedAt = now()
     entry.freshAt = 0
     entry.readAt = 0
+    entry.cursor = 0
+    entry.feed?.restart()
   }
 
   async function readLines(host: Host, terminalId: string): Promise<string[] | null> {
@@ -223,9 +256,52 @@ export function createMachines(deps: MachinesDeps) {
     return Array.isArray(terminal.tail) && terminal.status !== 'exited' ? terminal.tail.map(String) : null
   }
 
+  async function readNew(entry: Entry, terminalId: string): Promise<string[] | null> {
+    const env = entry.host.kind === 'server' ? ['--environment', entry.host.hostId] : []
+    const lines: string[] = []
+    for (let page = 0; page < FULL_READ_PAGES; page++) {
+      const raw = await deps.cli(['terminal', 'read', ...env, '--terminal', terminalId, '--cursor', String(entry.cursor), '--limit', String(FULL_READ_LINES), '--json']).catch(() => null)
+      const terminal = obj(resultOf(raw)?.terminal)
+      if (!Array.isArray(terminal.tail) || terminal.status === 'exited') return null
+      if (entry.terminalId !== terminalId) return null
+      lines.push(...terminal.tail.map(String))
+      const next = Number(terminal.nextCursor)
+      if (!Number.isInteger(next) || next <= entry.cursor) break
+      entry.cursor = next
+      if (terminal.limited !== true) break
+    }
+    return lines
+  }
+
+  async function pullFull(entry: Entry, feed: Feed, terminalId: string): Promise<void> {
+    if (now() - entry.readAt < FULL_READ_MS) return
+    entry.readAt = now()
+    const lines = await readNew(entry, terminalId)
+    if (entry.terminalId !== terminalId) return
+    entry.misses = lines ? 0 : entry.misses + 1
+    if (lines && (await feed.add(lines, entry.nonce))) {
+      entry.freshAt = now()
+      if (feed.ready()) entry.state = 'live'
+    }
+    if (entry.terminalId !== terminalId) return
+    if (feed.missing()) {
+      entry.state = 'failed'
+      entry.retryAt = Infinity
+      await drop(entry)
+    } else if (now() - entry.startedAt > FULL_RENEW_MS) {
+      entry.retryAt = 0
+      await drop(entry)
+    } else if (entry.misses >= MAX_MISSES || now() - (entry.freshAt || entry.startedAt) > DEAD_MS) {
+      entry.state = 'failed'
+      entry.retryAt = now() + RETRY_MS
+      await drop(entry)
+    }
+  }
+
   async function pull(entry: Entry): Promise<void> {
     const terminalId = entry.terminalId
     if (!terminalId) return
+    if (entry.feed) return pullFull(entry, entry.feed, terminalId)
     if (entry.host.kind === 'server' && now() - entry.readAt < SERVER_READ_MS) return
     entry.readAt = now()
     const lines = await readLines(entry.host, terminalId)
@@ -277,17 +353,30 @@ export function createMachines(deps: MachinesDeps) {
     if (now() - askedAt > IDLE_MS) return stop()
     if (now() - hostsAt > HOSTS_MS) await listHosts()
     if (!watching) return
-    await Promise.all([...entries.values()].map(step))
+    await Promise.all([...entries.values(), ...(deep ? [deep] : [])].map(step))
+  }
+
+  function fullState(): MachineState | 'summary' {
+    if (!deep) return 'starting'
+    if (deep.feed?.missing()) return 'summary'
+    return deep.freshAt && now() - deep.freshAt > STALE_MS ? 'stale' : deep.state
+  }
+
+  async function readFull(id: string, input: FeedInput) {
+    askedAt = now()
+    const state = deep?.host.id === id ? fullState() : 'starting'
+    const stats = state === 'live' ? await deep?.feed?.read(input) : null
+    return stats ?? { state }
   }
 
   function view(entry: Entry): MachineView {
     const { id, name, kind, platform } = entry.host
     const old = entry.state === 'live' && now() - entry.freshAt > STALE_MS
     const state = old ? 'stale' : entry.state
-    return { id, name, kind, platform: entry.frames[0]?.platform ?? platform, state, sample: state === 'live' ? sampleOf(entry.frames) : null }
+    return { id, name, kind, platform: entry.frames[0]?.platform ?? platform, state, sample: state === 'live' ? sampleOf(entry.frames) : null, ...(deep?.host.id === id ? { full: fullState() } : {}) }
   }
 
-  async function read(): Promise<MachinesView> {
+  async function read(open: string | null = null): Promise<MachinesView> {
     askedAt = now()
     if (!watching) {
       watching = true
@@ -296,6 +385,7 @@ export function createMachines(deps: MachinesDeps) {
       await listHosts()
       void tick()
     }
+    void focus(open)
     return { ready, error, machines: [...entries.values()].map(view) }
   }
 
@@ -303,11 +393,12 @@ export function createMachines(deps: MachinesDeps) {
     watching = false
     if (timer) clearInterval(timer)
     timer = null
-    await Promise.all([...entries.values()].map((entry) => {
+    const closed = focus(null)
+    await Promise.all([closed, ...[...entries.values()].map((entry) => {
       entry.state = 'starting'
       entry.retryAt = 0
       return drop(entry)
-    }))
+    })])
   }
 
   async function recover(): Promise<void> {
@@ -318,5 +409,5 @@ export function createMachines(deps: MachinesDeps) {
     await Promise.all(left.map(close))
   }
 
-  return { read, stop, tick, recover }
+  return { read, readFull, stop, tick, recover }
 }

@@ -90,7 +90,7 @@
     var cpu = num(s.cpu)
     var mem = share(s.memory)
     var disk = share(s.disk)
-    var html = block('CPU', cpu === null ? '–' : Fmt.pct(cpu), s.cores ? s.cores + ' cores' : '', ctx.meter(cpu || 0, 'cpu'))
+    var html = '<div class="mut">' + (m.full === 'summary' ? 'Showing a summary. All stats need Orca or Node on that machine.' : m.full === 'failed' ? 'Could not load all stats. Trying again.' : 'Loading all stats…') + '</div>' + block('CPU', cpu === null ? '–' : Fmt.pct(cpu), s.cores ? s.cores + ' cores' : '', ctx.meter(cpu || 0, 'cpu'))
     if (s.memory) html += block('Memory', Fmt.memSize(s.memory.used), 'of ' + Fmt.memSize(s.memory.total), ctx.meter(mem || 0, 'mem'))
     if (s.net) html += block('Network', '↓ ' + Fmt.rate(s.net.down) + ' ↑ ' + Fmt.rate(s.net.up), '')
     if (s.disk) html += block('Disk', Fmt.diskSize(s.disk.free) + ' free', 'R ' + Fmt.rate(s.disk.read) + ' · W ' + Fmt.rate(s.disk.write) + ' · ' + Fmt.diskSize(s.disk.total) + ' total', ctx.meter(disk || 0, 'disk'))
@@ -113,5 +113,5 @@
     return '<div class="mv">' + (open ? detail(open, ctx) : list(ctx)) + '</div>'
   }
 
-  root.AMMachines = { LOCAL: LOCAL, view: view, short: short, title: title }
+  root.AMMachines = { LOCAL: LOCAL, ADD: ADD, view: view, short: short, title: title }
 })(typeof globalThis !== 'undefined' ? globalThis : this)

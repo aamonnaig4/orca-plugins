@@ -56,7 +56,7 @@
   function ts() { return TEXT_SCALE[prefs.text] }
   if (prefs.open !== 'last') prefs.tab = prefs.open
 
-  var data = { boot: null, sample: null, health: null, procs: null, seq: 0, at: 0, windowed: false, tot: [], mem: [], down: [], up: [], gpu: [], dr: [], dw: [], bat: [], watts: [], wattsAgo: [], core: [], norms: {} }
+  var data = { from: '', rate: 1000, boot: null, sample: null, health: null, procs: null, seq: 0, at: 0, windowed: false, tot: [], mem: [], down: [], up: [], gpu: [], dr: [], dw: [], bat: [], watts: [], wattsAgo: [], core: [], norms: {} }
   var view = {
     paused: false, settings: false, sort: prefs.sort, query: '', ask: null, askMsg: '', stuck: false, gone: {}, error: '', busy: false,
     menu: null, colMenu: null, heroMenu: null, open: null, unselect: null, copied: null, holding: false, sel: null, drag: null, dragged: false, fitted: [],
@@ -239,15 +239,38 @@
   function wantsSockets() { return view.open !== null || view.fitted.indexOf('netIn') >= 0 || view.fitted.indexOf('netOut') >= 0 }
   function wantsDetails() { return prefs.tab === 'cpu' || prefs.tab === 'procs' || prefs.tab === 'energy' || view.open !== null }
 
+  function target() { return view.machines && view.machine && view.machine !== Machines.ADD ? view.machine : '' }
+  function far() { return data.from ? data.from : '' }
+  function rate() { return far() ? data.rate : prefs.rate }
+
+  function clearData(from) {
+    popClose()
+    reset()
+    Object.assign(data, { from: from, rate: prefs.rate, boot: null, sample: null, health: null, procs: null, windowed: false, bat: [], watts: [], wattsAgo: [], norms: {}, moves: null })
+    Object.assign(view, { sel: null, open: null, ask: null, askMsg: '', stuck: false, gone: {}, seen: {}, menu: null, colMenu: null, heroMenu: null, order: null, hover: null, hmsg: '', error: '' })
+  }
+
+  function retarget() {
+    if (target() === far()) return
+    clearData(target())
+    poll()
+  }
+
   function poll() {
     if (view.paused || view.busy || document.hidden || !api || !api.plugin) return
     view.busy = true
     var spanSec = prefs.hist
-    api.plugin.request('stats.read', { procs: wantsProcs(), details: wantsDetails(), energy: wantsEnergy(), sockets: wantsSockets(), since: data.seq, interval: prefs.rate, span: spanSec, boot: data.boot }, { timeoutMs: 15000 }).then(function (r) {
+    var from = target()
+    api.plugin.request(from ? 'machines.stats' : 'stats.read', { machine: from || undefined, procs: wantsProcs(), details: wantsDetails(), energy: wantsEnergy(), sockets: wantsSockets(), since: data.seq, interval: prefs.rate, span: spanSec, boot: data.boot }, { timeoutMs: 15000 }).then(function (r) {
+      if (from !== target()) return
+      if (from !== far()) clearData(from)
+      if (!r.sample) { if (data.sample) clearData(from); return }
+      data.rate = r.rate || prefs.rate
       ingest(r, spanSec)
       data.at = performance.now()
       view.error = ''
     }, function (e) {
+      if (from !== target()) return
       view.error = (e && (e.message || e.code)) || 'Could not read system stats'
     }).then(function () {
       view.busy = false
@@ -274,7 +297,7 @@
   function machinesPoll() {
     if (!view.machines || view.paused || machineBusy || document.hidden || !api || !api.plugin) return
     machineBusy = true
-    api.plugin.request('machines.read', {}, { timeoutMs: 15000 }).then(function (r) {
+    api.plugin.request('machines.read', { open: target() || null }, { timeoutMs: 15000 }).then(function (r) {
       machineData = r
       machineError = ''
     }, function (e) {
@@ -295,6 +318,7 @@
     if (view.machines === on) return
     view.machines = on
     view.machine = null
+    retarget()
     clearInterval(machineTimer)
     machineTimer = null
     if (on) {
@@ -543,9 +567,9 @@
     var p = view.menu && (data.procs || []).filter(function (x) { return x.pid === view.menu.pid })[0]
     if (!p) { view.menu = null; return '' }
     return '<div class="menu" role="menu" style="left:' + view.menu.x + 'px;top:' + view.menu.y + 'px">' +
-      '<a class="d" data-quit="' + p.pid + '" role="menuitem" tabindex="0">Quit ' + esc(p.name) + '</a>' +
+      (far() ? '' : '<a class="d" data-quit="' + p.pid + '" role="menuitem" tabindex="0">Quit ' + esc(p.name) + '</a>' +
       holdButton(p.pid, 'mi') + '<hr>' +
-      '<a data-explain="' + p.pid + '" role="menuitem" tabindex="0">What is this?</a>' +
+      '<a data-explain="' + p.pid + '" role="menuitem" tabindex="0">What is this?</a>') +
       '<a data-copy="' + p.pid + '" role="menuitem" tabindex="0">Copy PID<kbd>' + p.pid + '</kbd></a>' +
       '<a data-copyname="' + p.pid + '" role="menuitem" tabindex="0">Copy name</a></div>'
   }
@@ -565,7 +589,7 @@
     var sel = view.sel !== null && !view.gone[view.sel] ? data.procs.filter(function (p) { return p.pid === view.sel })[0] : null
     var html = '<div class="ptools"><label class="search">' + icon('search') + '<input class="filter" data-q placeholder="Search ' + Fmt.count(data.procs.length) + ' processes" value="' + esc(view.query) + '"></label>' +
       '<a class="tool" data-colmenu tabindex="0" aria-label="Add or remove columns" data-name="Add or remove columns">' + icon('plus') + '</a>' +
-      '<a class="tool' + (sel ? '' : ' off') + '" data-quitsel tabindex="0" aria-disabled="' + !sel + '" data-name="' + (sel ? 'Quit ' + esc(sel.name) : 'Select a process to quit it') + '">' + icon('xcircle') + '</a></div>'
+      (far() ? '' : '<a class="tool' + (sel ? '' : ' off') + '" data-quitsel tabindex="0" aria-disabled="' + !sel + '" data-name="' + (sel ? 'Quit ' + esc(sel.name) : 'Select a process to quit it') + '">' + icon('xcircle') + '</a>') + '</div>'
     var width = Math.max(160, root.clientWidth - 28)
     var keys = Cols.fit(prefs.cols, width / ts())
     view.fitted = keys
@@ -769,10 +793,11 @@
     for (var i = 0; i < 5; i++) pips += '<i' + (i <= step ? ' class="on"' : '') + '></i>'
     pips += '</span>'
     var q = ''
-    if (step === 4 && h.culprit && h.culprit.quittable) {
+    if (!far() && step === 4 && h.culprit && h.culprit.quittable) {
       q = '<a class="hq" data-hquit tabindex="0" title="Quit ' + esc(h.culprit.app) + '">Quit<span class="n"> ' + esc(h.culprit.app) + '</span></a>'
     }
     var tipText = h.cause + (h.culprit && step === 4 ? ' · ' + h.culprit.app + ' ' + Fmt.memSize(h.culprit.mem) : '')
+    if (far()) return '<div class="hs" style="--c:' + c + '" title="' + esc(tipText) + '"><b class="hword">' + esc(h.word) + '</b>' + pips + '</div>'
     var open = !!pop.el
     return '<div class="hs' + (open ? ' open' : '') + '" style="--c:' + c + '" data-cause="' + esc(tipText) + '" tabindex="0" role="button" aria-haspopup="dialog" aria-expanded="' + open + '" aria-label="' + esc(h.word + ': ' + tipText + '. Show likely culprits') + '"><b class="hword">' + esc(h.word) + '</b><span class="hchev">' + icon('chev') + '</span>' + pips + q + '</div>'
   }
@@ -848,7 +873,7 @@
   }
 
   function popOpen() {
-    if (pop.el) return
+    if (pop.el || far()) return
     hideTip()
     pop.el = document.createElement('div')
     pop.el.className = 'pop'
@@ -892,7 +917,7 @@
 
   function popClick(ev) {
     var a = ev.target.closest('[data-pq]')
-    if (!a || !pop.data) return
+    if (!a || !pop.data || far()) return
     var pid = Number(a.dataset.pq)
     var it = pop.data.items.filter(function (x) { return x.pid === pid })[0]
     if (!it || !it.quittable) return
@@ -914,6 +939,7 @@
 
   function healthToast() {
     var h = data.health
+    if (far()) return ''
     if (!h || !h.alertAt || h.alertAt === view.toastSeen || Date.now() - h.alertAt > TOAST_MS) return ''
     if (h.level !== 'risk' && h.level !== 'crit') return ''
     if (!prefs.alert) return ''
@@ -923,7 +949,7 @@
 
   function quitCulprit() {
     var h = data.health
-    if (!h || !h.culprit || !h.culprit.quittable || !api) return
+    if (far() || !h || !h.culprit || !h.culprit.quittable || !api) return
     var c = h.culprit
     api.plugin.request('process.quit', { pid: c.pid, name: c.name, start: c.start, force: false }, { timeoutMs: 15000 }).then(function (r) {
       view.hmsg = r && r.ok ? 'Quitting ' + c.app + '…' : (r && r.reason) || 'Could not quit ' + c.app
@@ -955,6 +981,10 @@
   }
 
   function whoButton() {
+    if (far()) {
+      var name = Machines.title(far(), machineData)
+      return '<a class="who" data-mback="foot" tabindex="0" title="' + esc(name) + '. Click for your other machines." aria-label="' + esc(name) + ', all machines"><span>' + esc(Machines.short(name)) + '</span>' + icon('machines') + '</a>'
+    }
     var full = machineName || 'This computer'
     return '<a class="who" data-machines tabindex="0" title="' + esc(full) + '. Click for your other machines." aria-label="' + esc(full) + ', your machines"><span>' + esc(Machines.short(full)) + '</span>' + icon('machines') + '</a>'
   }
@@ -1107,12 +1137,12 @@
     if (view.settings) {
       top = '<div class="top"><b class="stitle">Settings</b><a class="ib on" data-gear title="Close settings" aria-label="Close settings" tabindex="0">' + icon('x') + '</a></div>'
       body = settingsView()
-    } else if (view.machines) {
+    } else if (view.machines && !(far() && data.sample)) {
       top = '<div class="top"><b class="stitle">' + esc(Machines.title(view.machine, machineData)) + '</b><a class="ib push" data-pause title="' + (view.paused ? 'Resume' : 'Pause') + '" tabindex="0">' + icon(view.paused ? 'play' : 'pause') + '</a><a class="ib on" data-machines title="Close machines" aria-label="Close machines" tabindex="0">' + icon('x') + '</a></div>'
       body = machinesView()
     } else {
       var lv = data.health && data.sample ? data.health.level : 'ok'
-      top = (healthToast() || cleanupToast()) + '<div class="top lv-' + lv + '">' + whoButton() + healthStrip() + ratePill() + cleanupButton() + '<a class="ib" data-pause title="' + (view.paused ? 'Resume' : 'Pause') + '" tabindex="0">' + icon(view.paused ? 'play' : 'pause') +
+      top = (healthToast() || cleanupToast()) + '<div class="top lv-' + lv + '">' + whoButton() + healthStrip() + (far() ? '' : ratePill() + cleanupButton()) + '<a class="ib" data-pause title="' + (view.paused ? 'Resume' : 'Pause') + '" tabindex="0">' + icon(view.paused ? 'play' : 'pause') +
         '</a><a class="ib" data-gear title="Settings" tabindex="0">' + icon('gear') + '</a></div>'
       if (!data.sample) {
         body = '<div class="note">' + esc(view.error || (api ? 'Reading your system…' : 'Open this panel in Orca.')) + '</div>'
@@ -1141,7 +1171,7 @@
     root.dataset.rows = prefs.rows
     root.classList.toggle('pixel', prefs.graph === 'braille')
     document.body.style.setProperty('--ts', ts())
-    var menu = view.settings || view.machines || !data.sample ? '' : view.heroMenu ? heroMenuView() : view.colMenu ? colMenuView() : menuView()
+    var menu = view.settings || (view.machines && !far()) || !data.sample ? '' : view.heroMenu ? heroMenuView() : view.colMenu ? colMenuView() : menuView()
     root.innerHTML = tabs + '<div class="pbody' + (layout.page ? ' page' : '') + (layout.all ? ' allp' : '') + '">' + body + '</div>' + top + menu
     placeMenu()
     fitFooter()
@@ -1164,7 +1194,7 @@
     })
     syncBg()
     view.dirty = true
-    drawAll(view.paused ? 1 : (performance.now() - data.at) / prefs.rate)
+    drawAll(view.paused ? 1 : (performance.now() - data.at) / rate())
   }
 
   function spanLabel(sec) {
@@ -1179,8 +1209,8 @@
     return '−' + (sec / 3600).toFixed(1).replace(/\.0$/, '') + 'h'
   }
 
-  function liveSpan() { return Math.max(10, Math.min(HISTORY, Math.round(prefs.hist * 1000 / prefs.rate))) }
-  function liveSec() { return (liveSpan() - 1) * prefs.rate / 1000 }
+  function liveSpan() { return Math.max(10, Math.min(HISTORY, Math.round(prefs.hist * 1000 / rate()))) }
+  function liveSec() { return (liveSpan() - 1) * rate() / 1000 }
   function span() { return data.windowed ? WINDOW_POINTS : liveSpan() }
   function windowSec() { return data.windowed ? prefs.hist : liveSec() }
 
@@ -1237,7 +1267,7 @@
       var age = data.wattsAgo[data.wattsAgo.length - 1 - back]
       return typeof age === 'number' ? age : null
     }
-    if (src === 'bat' || !data.windowed) return back * prefs.rate / 1000
+    if (src === 'bat' || !data.windowed) return back * rate() / 1000
     return back * prefs.hist / WINDOW_POINTS
   }
 
@@ -1346,7 +1376,7 @@
   }
 
   function frame() {
-    var progress = (performance.now() - data.at) / prefs.rate
+    var progress = (performance.now() - data.at) / rate()
     var live = !view.paused
     if (!document.hidden && (view.dirty || (live && progress < 1.05))) {
       drawAll(live ? progress : 1)
@@ -1376,7 +1406,7 @@
   function quit(pid, force) {
     var proc = (data.procs || []).filter(function (p) { return p.pid === pid })[0]
     view.menu = null
-    if (!proc) { view.ask = null; return }
+    if (far() || !proc) { view.ask = null; return }
     api.plugin.request('process.quit', { pid: pid, name: proc.name, start: proc.start, force: !!force }, { timeoutMs: 15000 }).then(function (r) {
       if (!r || !r.ok) return fail(pid, (r && r.reason) || 'Could not quit it')
       view.gone[pid] = Date.now()
@@ -1421,6 +1451,7 @@
   }
 
   function explain(p) {
+    if (far()) return
     if (!p) return
     say('Asking your agent about ' + p.name + '…')
     var input = { pid: p.pid, name: p.name, cpu: p.cpu, mem: p.mem, user: p.user || null, threads: p.threads, start: p.start }
@@ -1554,10 +1585,10 @@
     if (d.hero) { prefs.hero = d.hero; savePrefs() }
     if ('resetcols' in d) { prefs.cols = Cols.DEFAULT.slice(); savePrefs() }
     if ('machines' in d) machinesOpen(!view.machines)
-    else if ('mback' in d) view.machine = null
+    else if ('mback' in d) { view.machine = null; retarget(); machinesPoll() }
     else if (d.machine) {
       if (d.machine === Machines.LOCAL) machinesOpen(false)
-      else view.machine = d.machine
+      else { view.machine = d.machine; retarget(); machinesPoll() }
       var top0 = root.querySelector('.pbody')
       if (top0) top0.scrollTop = 0
     }

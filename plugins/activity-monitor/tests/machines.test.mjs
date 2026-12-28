@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { gzipSync } from 'node:zlib'
 import { createMachines, DEAD_MS, HOSTS_MS, IDLE_MS, KEEP_MS, parseHosts, RETRY_MS, SETUP_RETRY_MS, STALE_MS } from '../src/machines.ts'
 
 const SSH = { kind: 'ssh', id: 'box 1', name: 'Box', platform: 'linux', connected: true }
@@ -42,7 +43,7 @@ function world(over = {}) {
       const verb = args.slice(0, 2).join(' ')
       if (verb === 'host list') return w.hosts ? ok({ hosts: w.hosts }) : null
       if (verb === 'worktree list') return w.down ? { ok: false } : ok({ worktrees: [{ id: 'w1', hostId: 'local', isMainWorktree: true }] })
-      if (verb === 'terminal create') return ok({ terminal: { handle: 'srv_1' } })
+      if (verb === 'terminal create') return ok({ terminal: { handle: 'srv_' + ++w.created } })
       if (verb === 'terminal read') return ok({ terminal: { status: 'running', tail: w.lines } })
       if (verb === 'terminal close') return w.closeError ? { ok: false, error: { code: w.closeError } } : ok({ close: {} })
       throw new Error('unexpected ' + verb)
@@ -142,7 +143,7 @@ test('leaving the page closes every terminal, and so does a panel that stops ask
     assert.equal(w.verb('terminal close').length, 1)
     assert.deepEqual(w.saved, [])
     await w.tick(1000)
-    assert.equal(w.created, 1)
+    assert.equal(w.created, 2)
   }
 })
 
@@ -263,4 +264,54 @@ test('a first workspace or a server coming back is noticed within ten seconds', 
     await w.tick()
     assert.equal((await w.see()).state, 'live')
   }
+})
+
+test('opening a machine adds one full-stats terminal and leaving closes only that one', async (t) => {
+  const w = world({ hosts: [LOCAL, SERVER] })
+  t.after(() => w.m.stop())
+  await w.see()
+  await w.tick()
+  assert.equal(w.verb('terminal create').length, 1)
+  const shown = await w.m.read('server:env1')
+  await flush()
+  assert.equal(shown.machines[0].full, 'starting')
+  assert.equal(w.verb('terminal create').length, 2)
+  assert.match(w.verb('terminal create')[1].join(' '), /gzipSync/)
+  assert.deepEqual(w.saved.map((x) => x.full === true), [false, true])
+  assert.deepEqual(await w.m.readFull('server:env1', {}), { state: 'starting' })
+  await w.m.read(null)
+  await flush()
+  assert.equal(w.verb('terminal close').length, 1)
+})
+
+test('an SSH machine is read in full through the CLI with a cursor and stop closes everything', async () => {
+  const w = world()
+  await w.see()
+  await w.m.read('ssh:box 1')
+  await flush()
+  await w.tick(2000)
+  const read = w.verb('terminal read')[0]
+  assert.ok(read.includes('--cursor') && !read.includes('--environment'))
+  await w.m.stop()
+  assert.deepEqual(w.saved, [])
+  assert.equal(w.of('terminal.close').length, 2)
+})
+
+test('full stats that stop arriving are hidden instead of going stale', async (t) => {
+  const w = world({ hosts: [LOCAL, SERVER] })
+  t.after(() => w.m.stop())
+  const cpus = (user) => [{ user, nice: 0, sys: 0, idle: 5000, irq: 0 }]
+  const fast = (at, user) => ({ kind: 'fast', at, os: 'darwin', cpus: cpus(user), total: 1e9, space: { blocks: 1, bsize: 1, bavail: 1, bfree: 1 }, out: { vm_stat: 'page size of 4096 bytes\nAnonymous pages: 5.\n' } })
+  const line = (id, block) => `~D,abcd1234,${id},0,1,${gzipSync(JSON.stringify(block)).toString('base64')}`
+  await w.see()
+  await w.m.read('server:env1')
+  await flush()
+  w.lines = [line(1, { kind: 'rare', at: 0 }), line(2, fast(0, 0)), line(3, fast(2000, 100))]
+  await w.tick(2000)
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+  const live = await w.m.readFull('server:env1', {})
+  assert.equal(live.sample.memory.total, 1e9)
+  assert.deepEqual(await w.m.readFull('server:other', {}), { state: 'starting' })
+  w.t += STALE_MS + 1
+  assert.deepEqual(await w.m.readFull('server:env1', {}), { state: 'stale' })
 })

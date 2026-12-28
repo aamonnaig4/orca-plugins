@@ -50,6 +50,10 @@ export type Provider = {
   args(pids: number[]): Promise<Map<number, string>>
 }
 
+export type System = { total: () => number; now: () => number }
+
+export const HERE: System = { total: os.totalmem, now: Date.now }
+
 const ENV = { ...process.env, LC_ALL: 'C', LANG: 'C' }
 
 export const nodeDeps: Deps = {

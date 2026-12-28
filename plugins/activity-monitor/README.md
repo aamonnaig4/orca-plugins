@@ -14,11 +14,11 @@ A live system monitor in Orca's right sidebar: CPU cores, memory, network, disk,
 
 ## Your other machines
 
-The footer shows the name of the computer you are looking at. Click it to list this computer and every SSH host and remote Orca server you have added to Orca, with live CPU and memory. Click one for its network, disk and top processes.
+The footer shows the name of the computer you are looking at. Click it to list this computer and every SSH host and remote Orca server you have added to Orca, with live CPU and memory. Click one to see it in the same tabs as this computer: every core, memory, network, disk, GPU, energy and all processes. Click the name again to go back.
 
 ```text
 panel ──► plugin worker ──► Orca ──► background terminal on the other machine
-  ▲                                      │ runs a small read-only stats script
+  ▲                                      │ runs read-only stats scripts
   └────────── numbers ◄──────────────────┘
 ```
 
@@ -36,12 +36,12 @@ For an SSH host, add it in **Settings → SSH hosts**, then open a project on it
 
 ### Good to know
 
-- Each connected machine needs at least one Orca workspace, because the stats script runs in a terminal there. You will see an **Activity Monitor stats** tab in that workspace while the page is open.
+- Each connected machine needs at least one Orca workspace, because the stats script runs in a terminal there. You will see an **Activity Monitor stats** tab in that workspace while the page is open, and a second one on the machine you opened.
 - The terminals close when you leave the page, pause, or close the panel (within about 15 seconds). If Orca quits first or the connection drops, leftovers are closed when the plugin or the connection comes back, and the script ends by itself after 600 readings, roughly half an hour.
 - Nothing is opened on a machine that is not connected. If a machine stops answering for 20 seconds its numbers are hidden instead of going stale.
 - It only reads. You cannot quit a process, run a cleanup or get memory warnings for another machine.
-- macOS and Linux machines work. Windows machines are listed as not supported, and WSL hosts are not listed. GPU and energy are not shown.
-- Network and disk rates are averages over the last few readings.
+- macOS and Linux machines work. Windows machines are listed as not supported, and WSL hosts are not listed. The full tabs need Orca in `/Applications` on a Mac, or `node` on the machine's PATH. Without them you get a summary: CPU, memory, network, disk and top processes.
+- Another machine updates every 2 seconds (its process list every 4), whatever refresh rate you set. Its graphs start empty when you open it, because nothing records there while you are away. On Linux the user and disk columns stay blank.
 
 ## Lock-up warnings
 

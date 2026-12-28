@@ -1,5 +1,4 @@
-import os from 'node:os'
-import { background, osMemory, signalQuit, type Deps, type Provider } from './deps.ts'
+import { background, HERE, osMemory, signalQuit, type Deps, type Provider, type System } from './deps.ts'
 import { parseAssertions, parseDiskOps, parseGpuClients, parseNetstatPackets, parseNettop, parsePmsetBatt, parsePowerTelemetry, parseTop, type Extra, type PowerBox } from './details.ts'
 import {
   memoryFrom,
@@ -21,7 +20,7 @@ const TOP_STATS = 'pid,threads,ports,idlew,power'
 
 const LSOF_AT_ONCE = 8
 
-export function createMac(d: Deps): Provider {
+export function createMac(d: Deps, system: System = HERE): Provider {
   const route = background(async () => {
     const [text, ports] = await Promise.all([d.run('route', ['-n', 'get', 'default']), d.run('networksetup', ['-listallhardwareports'])])
     const iface = /interface:\s*(\S+)/.exec(text ?? '')?.[1] ?? null
@@ -72,7 +71,7 @@ export function createMac(d: Deps): Provider {
       const swap = kernel && /vm\.swapusage/.test(kernel) ? kernel : null
       const pressure = /kern\.memorystatus_vm_pressure_level:\s*(\d+)/.exec(kernel ?? '')?.[1] ?? null
       return {
-        memory: vm ? memoryFrom(parseVmStat(vm), os.totalmem()) : osMemory(),
+        memory: vm ? memoryFrom(parseVmStat(vm), system.total()) : osMemory(),
         swap: swap ? parseSwap(swap).used : null,
         swapTotal: swap ? parseSwap(swap).total : null,
         pressure: pressure ? pressureName(Number(pressure) || 1) : null,
@@ -99,7 +98,7 @@ export function createMac(d: Deps): Provider {
       ])
       if (!topText) return null
       const top = parseTop(topText)
-      const now = Date.now()
+      const now = system.now()
       const gpuNow = parseGpuClients(gpuText ?? '')
       const seconds = gpuAt ? (now - gpuAt) / 1000 : 0
       const net = wantSockets ? sockets.peek() : null

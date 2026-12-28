@@ -341,7 +341,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   stopMachines = machines.stop
   void machines.recover()
   orca.panels.handle('machine.name', async () => ({ name: await computerName(process.platform, os.hostname()) }))
-  orca.panels.handle('machines.read', () => machines.read())
+  orca.panels.handle('machines.read', (input) => machines.read(typeof input?.open === 'string' ? input.open : null))
+  orca.panels.handle('machines.stats', (input) => machines.readFull(String(input?.machine ?? ''), { procs: input?.procs === true, details: input?.details === true, since: Number(input?.since) || 0, span: Number(input?.span) || 0, boot: typeof input?.boot === 'string' ? input.boot : undefined }))
   orca.panels.handle('machines.stop', async () => {
     await machines.stop()
     return { ok: true }
