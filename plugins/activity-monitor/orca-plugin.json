@@ -23,11 +23,7 @@
     ],
     "statusBarItems": [
       {
-        "id": "health",
-        "text": "Critical",
-        "icon": "warning",
-        "tone": "danger",
-        "tooltip": "Activity Monitor: memory is critical; your computer may lock up"
+        "id": "health"
       }
     ],
     "events": [
