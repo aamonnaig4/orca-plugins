@@ -2,6 +2,7 @@
   var Fmt = window.AMFormat
   var Graph = window.AMGraph
   var Cols = window.AMColumns
+  var Machines = window.AMMachines
   var api = window.orca
   var root = document.getElementById('app')
   var PREFS_KEY = 'activity-monitor:prefs'
@@ -19,7 +20,7 @@
   var RATES = [1000, 2000, 5000, 10000, 500]
   var WATTS_POINTS = 60
   var ICONS = { all: 'grid', cpu: 'cpu', mem: 'mem', net: 'net', disk: 'disk', gpu: 'gpu', energy: 'bolt', procs: 'proc' }
-  var FOCUS_KEYS = ['tile', 'tab', 'hero', 'hquit', 'loadmore', 'htoastx', 'sort', 'colmenu', 'togglecol', 'resetcols', 'quitsel', 'quit', 'force', 'copy', 'copyname', 'explain', 'no', 'gear', 'pause', 'rate', 'step', 'crit', 'cleanup', 'cutoastx', 'setgraph', 'setline', 'setcolor', 'setgrid', 'sethist', 'setclock', 'setrecord', 'setfocus', 'setagent', 'setstrip', 'setalert', 'setsort', 'setpulse', 'setopen', 'setrows', 'settext', 'resetprefs']
+  var FOCUS_KEYS = ['machines', 'machine', 'mback', 'tile', 'tab', 'hero', 'hquit', 'loadmore', 'htoastx', 'sort', 'colmenu', 'togglecol', 'resetcols', 'quitsel', 'quit', 'force', 'copy', 'copyname', 'explain', 'no', 'gear', 'pause', 'rate', 'step', 'crit', 'cleanup', 'cutoastx', 'setgraph', 'setline', 'setcolor', 'setgrid', 'sethist', 'setclock', 'setrecord', 'setfocus', 'setagent', 'setstrip', 'setalert', 'setsort', 'setpulse', 'setopen', 'setrows', 'settext', 'resetprefs']
 
   var DEFAULTS = { graph: 'smooth', line: 'fill', color: 'heat', grid: true, rate: 1000, hist: 60, clock: false, record: true, strip: true, alert: true, critAt: 95, sort: 'cpu', pulse: true, open: 'last', rows: 'default', text: 'default', focus: true, agent: 'claude' }
   var CRIT_MIN = 70
@@ -59,7 +60,8 @@
   var view = {
     paused: false, settings: false, sort: prefs.sort, query: '', ask: null, askMsg: '', stuck: false, gone: {}, error: '', busy: false,
     menu: null, colMenu: null, heroMenu: null, open: null, unselect: null, copied: null, holding: false, sel: null, drag: null, dragged: false, fitted: [],
-    glyph: 7.8, seen: {}, rows: 150, toastSeen: 0, cleanup: { kind: 'rest', n: null, count: 0 }, cleanupStarting: false, cleanupErr: '', cleanupErrAt: 0, hmsg: '', hmsgAt: 0, pointer: false, composing: false, hoverList: false, order: null, pending: false, dirty: true, hover: null
+    glyph: 7.8, seen: {}, rows: 150, toastSeen: 0, cleanup: { kind: 'rest', n: null, count: 0 }, cleanupStarting: false, cleanupErr: '', cleanupErrAt: 0, hmsg: '', hmsgAt: 0, pointer: false, composing: false, hoverList: false, order: null, pending: false, dirty: true, hover: null,
+    machines: false, machine: null
   }
   var palette = { primary: '#e6e6e6', secondary: '#a3a3a3', grid: '#1f1f1f', bg: '#000000' }
 
@@ -250,6 +252,59 @@
     }).then(function () {
       view.busy = false
       render()
+    })
+  }
+
+  var MACHINES_POLL_MS = 2000
+  var machineTimer = null
+  var machineBusy = false
+  var machineData = null
+  var machineError = ''
+
+  function machinesPoll() {
+    if (!view.machines || view.paused || machineBusy || document.hidden || !api || !api.plugin) return
+    machineBusy = true
+    api.plugin.request('machines.read', {}, { timeoutMs: 15000 }).then(function (r) {
+      machineData = r
+      machineError = ''
+    }, function (e) {
+      machineData = null
+      machineError = (e && (e.message || e.code)) || 'Could not read your machines'
+    }).then(function () {
+      machineBusy = false
+      if (view.machines) render()
+      else machinesStop()
+    })
+  }
+
+  function machinesStop() {
+    if (api && api.plugin) api.plugin.request('machines.stop', {}).then(null, function () {})
+  }
+
+  function machinesOpen(on) {
+    if (view.machines === on) return
+    view.machines = on
+    view.machine = null
+    clearInterval(machineTimer)
+    machineTimer = null
+    if (on) {
+      popClose()
+      machineTimer = setInterval(machinesPoll, MACHINES_POLL_MS)
+      machinesPoll()
+    } else {
+      machineData = null
+      machinesStop()
+    }
+  }
+
+  function machinesView() {
+    return Machines.view({
+      local: data.sample,
+      remote: machineData,
+      error: machineError,
+      open: view.machine,
+      meter: function (pct, kind) { return meter(pct, tone(kind, pct / 100)) },
+      icon: icon
     })
   }
 
@@ -1029,9 +1084,12 @@
     if (view.settings) {
       top = '<div class="top"><b class="stitle">Settings</b><a class="ib on" data-gear title="Close settings" aria-label="Close settings" tabindex="0">' + icon('x') + '</a></div>'
       body = settingsView()
+    } else if (view.machines) {
+      top = '<div class="top"><b class="stitle">Machines</b><a class="ib push" data-pause title="' + (view.paused ? 'Resume' : 'Pause') + '" tabindex="0">' + icon(view.paused ? 'play' : 'pause') + '</a><a class="ib on" data-machines title="Close machines" aria-label="Close machines" tabindex="0">' + icon('x') + '</a></div>'
+      body = machinesView()
     } else {
       var lv = data.health && data.sample ? data.health.level : 'ok'
-      top = (healthToast() || cleanupToast()) + '<div class="top lv-' + lv + '">' + healthStrip() + ratePill() + cleanupButton() + '<a class="ib" data-pause title="' + (view.paused ? 'Resume' : 'Pause') + '" tabindex="0">' + icon(view.paused ? 'play' : 'pause') +
+      top = (healthToast() || cleanupToast()) + '<div class="top lv-' + lv + '">' + healthStrip() + ratePill() + '<a class="ib" data-machines title="Your machines" aria-label="Your machines" tabindex="0">' + icon('machines') + '</a>' + cleanupButton() + '<a class="ib" data-pause title="' + (view.paused ? 'Resume' : 'Pause') + '" tabindex="0">' + icon(view.paused ? 'play' : 'pause') +
         '</a><a class="ib" data-gear title="Settings" tabindex="0">' + icon('gear') + '</a></div>'
       if (!data.sample) {
         body = '<div class="note">' + esc(view.error || (api ? 'Reading your system…' : 'Open this panel in Orca.')) + '</div>'
@@ -1060,7 +1118,7 @@
     root.dataset.rows = prefs.rows
     root.classList.toggle('pixel', prefs.graph === 'braille')
     document.body.style.setProperty('--ts', ts())
-    var menu = view.settings || !data.sample ? '' : view.heroMenu ? heroMenuView() : view.colMenu ? colMenuView() : menuView()
+    var menu = view.settings || view.machines || !data.sample ? '' : view.heroMenu ? heroMenuView() : view.colMenu ? colMenuView() : menuView()
     root.innerHTML = tabs + '<div class="pbody' + (layout.page ? ' page' : '') + (layout.all ? ' allp' : '') + '">' + body + '</div>' + top + menu
     placeMenu()
     fitFooter()
@@ -1472,7 +1530,15 @@
     view.heroMenu = null
     if (d.hero) { prefs.hero = d.hero; savePrefs() }
     if ('resetcols' in d) { prefs.cols = Cols.DEFAULT.slice(); savePrefs() }
-    if ('gear' in d) { popClose(); view.settings = !view.settings }
+    if ('machines' in d) machinesOpen(!view.machines)
+    else if ('mback' in d) view.machine = null
+    else if (d.machine) {
+      if (d.machine === Machines.LOCAL) machinesOpen(false)
+      else view.machine = d.machine
+      var top0 = root.querySelector('.pbody')
+      if (top0) top0.scrollTop = 0
+    }
+    else if ('gear' in d) { popClose(); view.settings = !view.settings }
     else if (d.setgraph) { prefs.graph = d.setgraph; savePrefs() }
     else if (d.setline) { prefs.line = d.setline; savePrefs() }
     else if (d.setcolor) { prefs.color = d.setcolor; savePrefs() }
@@ -1509,7 +1575,7 @@
     else if ('rate' in d) { setRate(RATES[(RATES.indexOf(prefs.rate) + 1) % RATES.length]) }
     else if ('pause' in d) {
       view.paused = !view.paused
-      if (!view.paused) poll()
+      if (!view.paused) { poll(); machinesPoll() }
     }
     render()
   }
@@ -1768,7 +1834,7 @@
     if (view.hoverList) { view.hoverList = false; render() }
   })
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) { view.dirty = true; poll() }
+    if (!document.hidden) { view.dirty = true; poll(); machinesPoll() }
   })
 
   readTheme()

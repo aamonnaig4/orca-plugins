@@ -337,3 +337,15 @@ body {
 .top .cu { height: 24px; }
 @container top (max-width: 280px) { .top .cu { width: 26px; height: 26px; } }
 .top.slim .cu { width: 26px; height: 26px; }
+.mv { display: flex; flex-direction: column; gap: 12px; }
+.mlist { display: flex; flex-direction: column; gap: 6px; }
+.mrow { display: flex; flex-direction: column; gap: 5px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.mrow:hover { background: var(--accent); }
+.mh, .mtop, .mbh { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mh b, .mtop b { flex: 0 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mh .mut, .mtop .mut { flex: none; margin-left: auto; font-size: calc(11px * var(--ts, 1)); }
+.mg { display: grid; grid-template-columns: 32px 1fr 36px; align-items: center; gap: 8px; font-size: calc(11px * var(--ts, 1)); }
+.mg b { font-weight: 500; text-align: right; }
+.mst, .mnote { font-size: calc(11px * var(--ts, 1)); }
+.mb { display: flex; flex-direction: column; gap: 4px; }
+.mbh b { margin-left: auto; font-weight: 600; white-space: nowrap; }

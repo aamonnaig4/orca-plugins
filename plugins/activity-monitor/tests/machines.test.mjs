@@ -1,0 +1,197 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createMachines, DEAD_MS, HOSTS_MS, IDLE_MS, parseHosts, RETRY_MS, STALE_MS } from '../src/machines.ts'
+
+const SSH = { kind: 'ssh', id: 'box 1', name: 'Box', platform: 'linux', connected: true }
+const SERVER = { kind: 'environment', id: 'env1', name: 'Laptop', platform: 'darwin' }
+const LOCAL = { kind: 'local', id: 'local', name: 'this machine' }
+const ok = (result) => ({ ok: true, result })
+const frame = (seq, at = seq * 3) => [`~B,abcd1234,${seq},Darwin,${at}`, '~i,1000000', '~i,4', '~c,30,20,50,1,1,1', `~E,abcd1234,${seq}`]
+const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve() }
+
+function world(over = {}) {
+  const w = {
+    t: 1_000_000, hosts: [LOCAL, SSH], calls: [], clis: [], saved: over.saved ?? [], lines: frame(1), created: 0,
+    workspaces: [{ id: 'here', kind: 'worktree', hostId: 'local' }, { id: 'there', kind: 'worktree', hostId: 'ssh:box%201' }],
+    ...over
+  }
+  w.m = createMachines({
+    now: () => w.t,
+    nonce: () => 'abcd1234',
+    load: async () => w.saved,
+    save: async (list) => { w.saved = list },
+    call: async (method, params) => {
+      w.calls.push([method, params])
+      if (method === 'workspace.list') return { workspaces: w.workspaces }
+      if (method === 'terminal.create') {
+        if (w.gate) await w.gate
+        return { terminalId: 'term_' + ++w.created }
+      }
+      if (method === 'terminal.read') {
+        if (!w.lines) throw new Error('action_failed')
+        return { lines: w.lines }
+      }
+      if (method === 'terminal.close') {
+        if (w.closeFails) throw new Error('unknown')
+        return { closed: true }
+      }
+      throw new Error('unexpected ' + method)
+    },
+    cli: async (args) => {
+      w.clis.push(args)
+      const verb = args.slice(0, 2).join(' ')
+      if (verb === 'host list') return w.hosts ? ok({ hosts: w.hosts }) : null
+      if (verb === 'worktree list') return w.down ? { ok: false } : ok({ worktrees: [{ id: 'w1', hostId: 'local', isMainWorktree: true }] })
+      if (verb === 'terminal create') return ok({ terminal: { handle: 'srv_1' } })
+      if (verb === 'terminal read') return ok({ terminal: { status: 'running', tail: w.lines } })
+      if (verb === 'terminal close') return ok({ close: {} })
+      throw new Error('unexpected ' + verb)
+    }
+  })
+  w.of = (method) => w.calls.filter((c) => c[0] === method)
+  w.verb = (verb) => w.clis.filter((a) => a.slice(0, 2).join(' ') === verb)
+  w.tick = async (ms = 0) => { w.t += ms; await w.m.tick(); await flush() }
+  w.see = async () => { const r = await w.m.read(); await flush(); return r.machines[0] }
+  return w
+}
+
+test('an SSH machine starts one background terminal there and turns live', async (t) => {
+  const w = world()
+  t.after(() => w.m.stop())
+  await w.see()
+  assert.equal(w.of('terminal.create').length, 1)
+  assert.equal(w.of('terminal.create')[0][1].workspaceId, 'there')
+  assert.deepEqual(w.saved, [{ kind: 'ssh', hostId: 'box 1', terminalId: 'term_1' }])
+  await w.tick()
+  const box = await w.see()
+  assert.equal(box.state, 'live')
+  assert.equal(box.sample.cpu, 50)
+  assert.equal(w.of('terminal.create').length, 1)
+})
+
+test('a paired server is reached with --environment and read at most every five seconds', async (t) => {
+  const w = world({ hosts: [LOCAL, SERVER] })
+  t.after(() => w.m.stop())
+  await w.see()
+  await w.tick()
+  await w.tick(2000)
+  assert.equal(w.verb('terminal read').length, 1)
+  await w.tick(3000)
+  assert.equal(w.verb('terminal read').length, 2)
+  assert.equal((await w.see()).state, 'live')
+  for (const verb of ['worktree list', 'terminal create', 'terminal read']) {
+    const args = w.verb(verb)[0]
+    assert.equal(args[args.indexOf('--environment') + 1], 'env1')
+  }
+  assert.equal(w.calls.length, 0)
+})
+
+test('nothing is opened on a machine that is offline, has no workspace or runs Windows', async () => {
+  for (const [over, state] of [
+    [{ hosts: [{ ...SSH, connected: false }] }, 'offline'],
+    [{ hosts: [{ ...SSH, connected: undefined }] }, 'offline'],
+    [{ hosts: [{ ...SSH, platform: 'win32' }] }, 'unsupported'],
+    [{ workspaces: [{ id: 'here', kind: 'worktree', hostId: 'local' }, { id: 'odd', kind: 'folder', hostId: null }] }, 'empty'],
+    [{ hosts: [SERVER], down: true }, 'offline']
+  ]) {
+    const w = world(over)
+    await w.see()
+    const seen = await w.see()
+    assert.equal(seen.state, state)
+    assert.equal(seen.sample, null)
+    assert.equal(w.created + w.verb('terminal create').length, 0)
+    await w.m.stop()
+  }
+})
+
+test('old numbers are hidden once a machine goes quiet, then the terminal is replaced', async (t) => {
+  const w = world()
+  t.after(() => w.m.stop())
+  await w.see()
+  await w.tick()
+  w.t += STALE_MS + 1
+  const quiet = await w.see()
+  assert.equal(quiet.state, 'stale')
+  assert.equal(quiet.sample, null)
+  for (let left = DEAD_MS; left > 0; left -= 10_000) { await w.see(); await w.tick(10_000) }
+  assert.equal(w.of('terminal.close').length, 1)
+  assert.equal((await w.see()).state, 'failed')
+  w.lines = frame(1)
+  for (let left = RETRY_MS; left >= 0; left -= 10_000) { await w.see(); await w.tick(10_000) }
+  assert.equal(w.created, 2)
+})
+
+test('a terminal that disappears is reported and not shown as live', async (t) => {
+  const w = world()
+  t.after(() => w.m.stop())
+  await w.see()
+  await w.tick()
+  w.lines = null
+  for (let i = 0; i < 3; i++) await w.tick(2000)
+  const box = await w.see()
+  assert.equal(box.state, 'failed')
+  assert.equal(box.sample, null)
+})
+
+test('leaving the page closes every terminal, and so does a panel that stops asking', async () => {
+  for (const leave of [(w) => w.m.stop(), (w) => w.tick(IDLE_MS + 1)]) {
+    const w = world({ hosts: [SSH, SERVER] })
+    await w.see()
+    await leave(w)
+    assert.equal(w.of('terminal.close').length, 1)
+    assert.equal(w.verb('terminal close').length, 1)
+    assert.deepEqual(w.saved, [])
+    await w.tick(1000)
+    assert.equal(w.created, 1)
+  }
+})
+
+test('a terminal that finishes opening after you left is closed at once', async () => {
+  let release
+  const w = world({ gate: new Promise((resolve) => { release = resolve }) })
+  await w.see()
+  await w.m.stop()
+  assert.equal(w.of('terminal.close').length, 0)
+  release()
+  await flush()
+  assert.deepEqual(w.of('terminal.close').map((c) => c[1].terminalId), ['term_1'])
+  assert.deepEqual(w.saved, [])
+})
+
+test('terminals left by a restart are closed on the next start', async () => {
+  const w = world({ closeFails: true, saved: [{ kind: 'ssh', hostId: 'box 1', terminalId: 'old_1' }, { kind: 'server', hostId: 'env1', terminalId: 'old_2' }, { junk: 1 }] })
+  await w.m.recover()
+  assert.equal(w.clis[0].slice(0, 2).join(' '), 'host list')
+  const closed = w.verb('terminal close')
+  assert.deepEqual(closed.map((a) => a[a.indexOf('--terminal') + 1]).sort(), ['old_1', 'old_2'])
+  for (const a of closed) assert.equal(a.includes('--environment'), a.includes('old_2'))
+  assert.deepEqual(w.saved, [])
+})
+
+test('a machine that drops off closes its terminal and a reconnect starts again', async (t) => {
+  const w = world()
+  t.after(() => w.m.stop())
+  await w.see()
+  w.hosts = [{ ...SSH, connected: false }]
+  await w.see()
+  await w.tick(HOSTS_MS / 3)
+  await w.see()
+  await w.tick(HOSTS_MS / 3)
+  await w.see()
+  await w.tick(HOSTS_MS / 3 + 1)
+  assert.equal((await w.see()).state, 'offline')
+  assert.equal(w.of('terminal.close').length, 1)
+  w.hosts = [SSH]
+  for (let i = 0; i < 4; i++) { await w.see(); await w.tick(HOSTS_MS / 3 + 1) }
+  assert.equal(w.created, 2)
+})
+
+test('Orca not answering is an error, not an empty list', async (t) => {
+  const w = world({ hosts: null })
+  t.after(() => w.m.stop())
+  const r = await w.m.read()
+  assert.equal(r.ready, false)
+  assert.match(r.error, /Could not read/)
+  assert.equal(parseHosts({ ok: false }), null)
+  assert.deepEqual(parseHosts(ok({ hosts: [LOCAL, { kind: 'wsl', id: 'x' }, null] })), [])
+})
