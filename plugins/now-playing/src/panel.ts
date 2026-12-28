@@ -1,5 +1,5 @@
 import { PANEL_CSS } from './panel-css'
-import type { App, AuthStart, Command, CommandResult, Device, LibraryView, ListView, Setup, NowPlaying, PlayerView, QueueView, Row, SearchView } from './protocol'
+import type { App, AuthStart, Command, CommandResult, Device, LibraryView, ListView, Setup, NowPlaying, PlayerView, QueueView, Row, SearchView, ShuffleMode } from './protocol'
 import { clock } from './spotify'
 import { waitText } from './client'
 import { createImageCache } from './image-cache'
@@ -10,6 +10,8 @@ const ICONS: Record<string, string> = {
   prev: '<polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>',
   next: '<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>',
   shuffle: '<path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>',
+  shuffleSmart: '<path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M6 1 7.5 4.5 11 6 7.5 7.5 6 11 4.5 7.5 1 6 4.5 4.5Z" fill="black" stroke-width="1"/>',
+  shuffleUnsure: '<path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M2.5 4a3 3 0 1 1 4 2.8q-1 .4-1 1.7"/><path d="M5.5 11.8h.01"/>',
   repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
   repeat1: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
@@ -163,6 +165,8 @@ let search: SearchView | null = null
 let queue: QueueView | null = null
 let history: Row[] = []
 let devOpen = false
+let shuffleOpen = false
+let pendingShuffle: ShuffleMode | null = null
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 let lastCover: string | null = null
 
@@ -174,6 +178,9 @@ const listBox = el('div', 'list')
 const footBox = el('div', 'foot')
 const toastBox = el('div', 'toast')
 const popBox = el('div', 'pop')
+const shuffleBox = el('div', 'pop shufflepop')
+shuffleBox.setAttribute('role', 'group')
+shuffleBox.setAttribute('aria-label', 'Shuffle')
 searchInput.placeholder = 'Search Spotify'
 searchInput.setAttribute('aria-label', 'Search Spotify')
 const clearButton = iconButton('close', 'Clear search', () => clearSearch())
@@ -683,7 +690,9 @@ function renderPlayer(): void {
     chip.addEventListener('click', (event) => {
       event.stopPropagation()
       devOpen = !devOpen
+      shuffleOpen = false
       renderPop()
+      renderShuffle()
       if (devOpen) {
         if (connected) void request<Device[]>('devices.get').then((list) => {
           if (!list || list.length === 0 || view?.status !== 'ok') return
@@ -733,14 +742,7 @@ function renderPlayer(): void {
 
   const ctrls = el('div', 'ctrls')
   if (MAC) ctrls.appendChild(iconButton('open', `Open ${APP_LABEL[currentApp()]}`, () => void send({ action: 'openApp' }), 'openbtn'))
-  const shuffleOn = playing?.shuffle === true
-  ctrls.appendChild(
-    iconButton('shuffle', shuffleOn ? 'Shuffle on' : 'Shuffle off', () => {
-      if (playing) playing.shuffle = !shuffleOn
-      renderPlayer()
-      void send({ action: 'shuffle', on: !shuffleOn })
-    }, shuffleOn ? 'on dot' : '')
-  )
+  ctrls.appendChild(shuffleButton(playing?.shuffle ?? 'off'))
   ctrls.appendChild(iconButton('prev', 'Previous', () => void send({ action: 'previous' })))
   const isPlaying = playing?.isPlaying === true
   ctrls.appendChild(
@@ -770,6 +772,7 @@ function renderPlayer(): void {
   if (strip) playerBox.appendChild(strip)
   updateProgress()
   renderPop()
+  renderShuffle()
 }
 
 function updateProgress(): void {
@@ -827,13 +830,94 @@ function renderPop(): void {
     vol.append(icon('vol'), slider, level)
     popBox.appendChild(vol)
   }
-  if (!popBox.isConnected) app.appendChild(popBox)
-  const chip = playerBox.querySelector('.devbtn')
-  if (chip) {
-    const at = chip.getBoundingClientRect()
-    popBox.style.top = `${Math.round(at.bottom + 4)}px`
-    popBox.style.left = `${Math.max(12, Math.min(window.innerWidth - popBox.offsetWidth - 12, Math.round(at.right - popBox.offsetWidth)))}px`
+  placePop(popBox, '.devbtn')
+}
+
+function placePop(box: HTMLElement, anchor: string): void {
+  if (!box.isConnected) app.appendChild(box)
+  const chip = playerBox.querySelector(anchor)
+  if (!chip) return
+  const at = chip.getBoundingClientRect()
+  box.style.top = `${Math.round(at.bottom + 4)}px`
+  box.style.left = `${Math.max(12, Math.min(window.innerWidth - box.offsetWidth - 12, Math.round(at.right - box.offsetWidth)))}px`
+}
+
+const SHUFFLES: Record<ShuffleMode, { icon: string; label: string }> = {
+  off: { icon: 'shuffle', label: 'Shuffle: off' },
+  on: { icon: 'shuffle', label: 'Shuffle: on' },
+  smart: { icon: 'shuffleSmart', label: 'Smart Shuffle: on' },
+  unsure: { icon: 'shuffleUnsure', label: "Shuffle: on (can't tell if it is Smart Shuffle)" }
+}
+
+function shuffleButton(mode: ShuffleMode): HTMLButtonElement {
+  const music = currentApp() === 'music'
+  const button = iconButton(SHUFFLES[mode].icon, SHUFFLES[mode].label, () => {
+    if (music) return setShuffle(mode === 'off')
+    devOpen = false
+    shuffleOpen = !shuffleOpen
+    renderPop()
+    renderShuffle()
+    if (shuffleOpen) (shuffleBox.querySelector<HTMLElement>('[aria-pressed="true"]') ?? shuffleBox.querySelector('button'))?.focus()
+  }, `shufflebtn${mode === 'off' ? '' : ' on dot'}`)
+  if (!music) button.setAttribute('aria-expanded', shuffleOpen ? 'true' : 'false')
+  return button
+}
+
+function showShuffle(mode: ShuffleMode): void {
+  const playing = now()
+  if (playing) playing.shuffle = mode
+  renderPlayer()
+}
+
+function setShuffle(on: boolean): void {
+  const before = now()?.shuffle ?? 'off'
+  pendingShuffle = on ? (isLive(view) ? 'on' : 'unsure') : 'off'
+  showShuffle(pendingShuffle)
+  void send({ action: 'shuffle', on }).then((done) => {
+    pendingShuffle = null
+    if (!done) showShuffle(before)
+  })
+}
+
+function unsureNote(): string {
+  if (spotifyOffline()) return 'Shuffle is on. Connect your Spotify account to see if it is Smart Shuffle.'
+  if (pausedMs() > 0) return "Shuffle is on. Spotify's API is paused, so the panel can't tell if it is Smart Shuffle."
+  return "Shuffle is on. Spotify hasn't confirmed if it is Smart Shuffle."
+}
+
+function shuffleRow(name: string, text: string, picked: boolean, onPick: (() => void) | null, sub?: string): HTMLButtonElement {
+  const row = el('button', `item${picked ? ' on' : ''}`)
+  row.setAttribute('aria-pressed', picked ? 'true' : 'false')
+  row.disabled = onPick === null && !picked
+  const words = el('span', 't')
+  words.append(el('span', '', text))
+  if (sub) words.append(el('span', 'm sm', sub))
+  row.append(icon(name), words)
+  if (picked) row.appendChild(icon('check'))
+  row.addEventListener('click', (event) => {
+    event.stopPropagation()
+    shuffleOpen = false
+    renderPlayer()
+    if (!picked) onPick?.()
+  })
+  return row
+}
+
+function renderShuffle(): void {
+  playerBox.querySelector('.shufflebtn')?.setAttribute('aria-expanded', shuffleOpen ? 'true' : 'false')
+  if (!shuffleOpen || currentApp() === 'music') return shuffleBox.remove()
+  const mode = now()?.shuffle ?? 'off'
+  const key = `${mode}:${unsureNote()}`
+  if (!shuffleBox.isConnected || shuffleBox.dataset.key !== key) {
+    shuffleBox.dataset.key = key
+    shuffleBox.replaceChildren(
+      shuffleRow('close', 'Off', mode === 'off', () => setShuffle(false)),
+      shuffleRow('shuffle', 'Shuffle', mode === 'on', () => setShuffle(true)),
+      shuffleRow('shuffleSmart', 'Smart Shuffle', mode === 'smart', MAC ? () => void send({ action: 'openApp' }) : null, mode === 'smart' ? undefined : MAC ? 'Open Spotify to turn it on' : 'Turn it on in the Spotify app')
+    )
+    if (mode === 'unsure') shuffleBox.appendChild(el('div', 'popnote m sm', unsureNote()))
   }
+  placePop(shuffleBox, '.shufflebtn')
 }
 
 function switchTab(key: Tab): void {
@@ -1248,6 +1332,7 @@ async function refresh(): Promise<void> {
     lastError = answer.message
     return
   }
+  if (pendingShuffle && answer.status === 'ok' && answer.now) answer.now.shuffle = pendingShuffle
   view = answer
   viewAt = Date.now()
   if (answer.status === 'choose') {
@@ -1285,16 +1370,21 @@ async function refresh(): Promise<void> {
   }
 }
 
-document.addEventListener('click', () => {
-  if (!devOpen) return
+function closePops(): void {
   devOpen = false
+  shuffleOpen = false
   renderPop()
+  renderShuffle()
+}
+
+document.addEventListener('click', () => {
+  if (devOpen || shuffleOpen) closePops()
 })
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && devOpen) {
-    devOpen = false
-    renderPop()
-  }
+  if (event.key !== 'Escape' || (!devOpen && !shuffleOpen)) return
+  const back = shuffleOpen ? '.shufflebtn' : '.devbtn'
+  closePops()
+  playerBox.querySelector<HTMLElement>(back)?.focus()
 })
 
 orca.plugin.on('changed', () => void refresh())

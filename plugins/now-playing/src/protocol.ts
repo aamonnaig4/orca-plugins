@@ -1,5 +1,7 @@
 export type RepeatMode = 'off' | 'context' | 'track'
 
+export type ShuffleMode = 'off' | 'on' | 'smart' | 'unsure'
+
 export type Device = { id: string; name: string; type: string; active: boolean; volume: number | null }
 
 export type AlbumRef = { uri: string | null; id: string | null; name: string; year: number | null; total: number | null; number: number | null; openUrl: string | null }
@@ -14,7 +16,7 @@ export type NowPlaying = {
   durationMs: number
   progressMs: number
   isPlaying: boolean
-  shuffle: boolean
+  shuffle: ShuffleMode
   repeat: RepeatMode
   liked: boolean | null
   device: Device | null

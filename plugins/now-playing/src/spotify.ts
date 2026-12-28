@@ -1,4 +1,4 @@
-import type { AlbumRef, Command, Device, NowPlaying, RepeatMode, Row } from './protocol'
+import type { AlbumRef, Command, Device, NowPlaying, RepeatMode, Row, ShuffleMode } from './protocol'
 
 export const PLAYER_COVER_PX = 400
 export const REDIRECT_PORT = 8888
@@ -72,6 +72,12 @@ export function parseDevices(value: unknown): Device[] {
 
 const REPEAT: Record<string, RepeatMode> = { off: 'off', context: 'context', track: 'track' }
 
+function shuffleMode(player: Json): ShuffleMode {
+  if (player.smart_shuffle === true) return 'smart'
+  if (player.shuffle_state !== true) return 'off'
+  return player.smart_shuffle === false ? 'on' : 'unsure'
+}
+
 export function parsePlayer(value: unknown): NowPlaying | null {
   const player = obj(value)
   const item = obj(player?.item)
@@ -94,7 +100,7 @@ export function parsePlayer(value: unknown): NowPlaying | null {
     durationMs: num(item.duration_ms) ?? 0,
     progressMs: num(player.progress_ms) ?? 0,
     isPlaying: player.is_playing === true,
-    shuffle: player.shuffle_state === true,
+    shuffle: shuffleMode(player),
     repeat: REPEAT[str(player.repeat_state) ?? 'off'] ?? 'off',
     liked: null,
     device: parseDevice(player.device),

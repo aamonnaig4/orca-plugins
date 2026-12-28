@@ -16,6 +16,7 @@ test('the player answer maps to now playing', () => {
     is_playing: true,
     progress_ms: 1000,
     shuffle_state: true,
+    smart_shuffle: false,
     repeat_state: 'track',
     item: track,
     device: { id: 'd1', name: "My Laptop", type: 'Computer', is_active: true, volume_percent: 64 },
@@ -31,7 +32,7 @@ test('the player answer maps to now playing', () => {
     durationMs: 336000,
     progressMs: 1000,
     isPlaying: true,
-    shuffle: true,
+    shuffle: 'on',
     repeat: 'track',
     liked: null,
     device: { id: 'd1', name: "My Laptop", type: 'Computer', active: true, volume: 64 },
@@ -42,6 +43,15 @@ test('the player answer maps to now playing', () => {
   assert.deepEqual(placed?.albumRef, { uri: 'spotify:album:al9', id: 'al9', name: 'Bon Iver, Bon Iver', year: 2011, total: 10, number: 4, openUrl: null })
   assert.deepEqual(albumRefOf({ ...track, track_number: 2, album: { ...track.album, uri: 'spotify:album:al9', release_date: '2011' } }), { uri: 'spotify:album:al9', id: null, name: 'Bon Iver, Bon Iver', year: 2011, total: null, number: 2, openUrl: null })
   assert.equal(albumRefOf({ ...track, album: { name: 'no uri' } }), null)
+})
+
+test('off, shuffle and Smart Shuffle are told apart, and a missing smart flag is not called plain shuffle', () => {
+  const mode = (state: Record<string, unknown>) => parsePlayer({ item: track, ...state })?.shuffle
+  assert.equal(mode({ shuffle_state: false, smart_shuffle: false }), 'off')
+  assert.equal(mode({ shuffle_state: true, smart_shuffle: false }), 'on')
+  assert.equal(mode({ shuffle_state: true, smart_shuffle: true }), 'smart')
+  assert.equal(mode({ shuffle_state: true }), 'unsure')
+  assert.equal(mode({}), 'off')
 })
 
 test('nothing playing (204 body null, or no item) is null', () => {

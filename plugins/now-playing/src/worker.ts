@@ -5,7 +5,7 @@ import { SpotifyClient, SpotifyError, type FetchFn } from './client'
 import type { ApiCall } from './spotify'
 import { LOCAL_STATE_SCRIPT, localArgs, localCommand, localPlay, parseLocal, type LocalState } from './local'
 import { albumRowFor, ART, musicArtScript, MUSIC_ARTWORK_SCRIPT, MUSIC_DEVICES_SCRIPT, MUSIC_LIBRARY_SCRIPT, MUSIC_STATE_SCRIPT, musicCommand, musicLibraryView, musicPlay, musicSearch, musicTracks, parseMusicDevices, parseMusicLibrary, parseMusicState, type MusicLibrary } from './music'
-import type { AlbumRef, App, AuthStart, CommandResult, Device, LibraryView, ListView, NowPlaying, PlayerView, Setup, QueueView, Row, SearchView } from './protocol'
+import type { AlbumRef, App, AuthStart, Command, CommandResult, Device, LibraryView, ListView, NowPlaying, PlayerView, Setup, QueueView, Row, SearchView, ShuffleMode } from './protocol'
 import {
   albumRefOf,
   authorizeUrl,
@@ -54,6 +54,10 @@ const SYNC_MS = 24 * 60 * 60_000
 const SYNC_LISTS = 10
 const SYNC_GAP_MS = 3000
 const MUSIC_LIBRARY_MS = 5 * 60_000
+const PLAYER_PATH = '/me/player?additional_types=episode'
+const SMART_MS = 30_000
+const SHUFFLE_STEP_MS = 600
+const SHUFFLE_CHECKS = 3
 const COVER_BIN = '/tmp/orca-now-playing-cover.bin'
 const COVER_JPG = '/tmp/orca-now-playing-cover.jpg'
 
@@ -164,6 +168,13 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
 
   let source: 'local' | 'web' = 'web'
   let webCache: { at: number; player: unknown } | null = null
+  let smartCheck: { at: number; mode: ShuffleMode } | null = null
+  let playerEpoch = 0
+  const forgetPlayer = (): void => {
+    playerEpoch += 1
+    webCache = null
+    smartCheck = null
+  }
 
   const local = async (): Promise<LocalState | null> => {
     if (deps.platform !== 'darwin') return null
@@ -176,8 +187,9 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
 
   const webPlayer = async (): Promise<unknown> => {
     if (webCache && deps.now() - webCache.at < WEB_PLAYER_MS) return webCache.player
-    const player = await client.get('/me/player?additional_types=episode')
-    webCache = { at: deps.now(), player }
+    const epoch = playerEpoch
+    const player = await client.get(PLAYER_PATH)
+    if (epoch === playerEpoch) webCache = { at: deps.now(), player }
     return player
   }
 
@@ -203,6 +215,19 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
     }
     const ref = albumRefs.get(now.trackId)
     return ref ? { ...now, albumRef: ref } : now
+  }
+
+  const withShuffle = async (now: NowPlaying): Promise<NowPlaying> => {
+    if (now.shuffle === 'off') {
+      smartCheck = null
+      return now
+    }
+    if (smartCheck && deps.now() - smartCheck.at < (smartCheck.mode === 'unsure' ? WEB_PLAYER_MS : SMART_MS)) return { ...now, shuffle: smartCheck.mode }
+    const epoch = playerEpoch
+    const web = parsePlayer(await client.get(PLAYER_PATH).catch(() => null))
+    const mode = web?.device?.type === 'Computer' && web.shuffle !== 'off' ? web.shuffle : 'unsure'
+    if (epoch === playerEpoch) smartCheck = { at: deps.now(), mode }
+    return { ...now, shuffle: mode }
   }
 
   let chosen: App | null | undefined
@@ -314,7 +339,7 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
     const list = live ? (deviceCache?.list ?? []) : []
     const mac = list.find((device) => device.active && device.type === 'Computer') ?? { id: 'local', name: 'This Mac', type: 'Computer', active: true, volume: null }
     const base = { ...mine.now, device: { ...mac, volume: mine.volume } }
-    const now = live ? await withAlbum(await withLiked(base)) : base
+    const now = live ? await withShuffle(await withAlbum(await withLiked(base))) : base
     return { status: 'ok', app: 'spotify', now, devices: list, checkedAt: deps.now(), setup, pausedMs }
   }
 
@@ -328,12 +353,14 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
     return { ok: true }
   })
 
+  let lastShuffle: ShuffleMode = 'off'
   orca.panels.handle('player.get', async (): Promise<PlayerView> => {
     const which = await currentApp()
     if (which === null) return { status: 'choose', mac: deps.platform === 'darwin' }
     if (which === 'music') return musicView()
     const answer = await spotifyView()
     if (answer.status === 'ok') {
+      lastShuffle = answer.now?.shuffle ?? 'off'
       if (answer.now) void remember(answer.now)
       if (answer.setup === 'connected' && answer.pausedMs === 0) void maybeSync()
     }
@@ -436,12 +463,42 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
     stopPending()
     liked.clear()
     await client.signOut()
+    forgetPlayer()
     return { ok: true }
   })
 
   orca.panels.handle('command', async (input): Promise<CommandResult> => {
     const command = parseCommand(input)
     if (!command) return { ok: false, message: 'That control did not work.' }
+    return command.action === 'shuffle' && (await currentApp()) !== 'music' ? setShuffle(command.on) : perform(command)
+  })
+
+  const shuffleNow = async (): Promise<ShuffleMode> => {
+    forgetPlayer()
+    if (source === 'web') return parsePlayer(await webPlayer())?.shuffle ?? 'unsure'
+    const mine = await local()
+    return mine && 'now' in mine ? (await withShuffle(mine.now)).shuffle : 'unsure'
+  }
+
+  const setShuffle = async (on: boolean): Promise<CommandResult> => {
+    if (on && lastShuffle !== 'off') {
+      const cleared = await perform({ action: 'shuffle', on: false })
+      if (!cleared.ok) return cleared
+      await pause(SHUFFLE_STEP_MS)
+    }
+    const result = await perform({ action: 'shuffle', on })
+    if (!result.ok || !(await client.signedIn()) || client.pausedFor() > 0) return result
+    let seen: ShuffleMode = 'unsure'
+    for (let check = 0; check < SHUFFLE_CHECKS; check += 1) {
+      await pause(SHUFFLE_STEP_MS)
+      seen = await shuffleNow().catch(() => 'unsure' as const)
+      if (seen === (on ? 'on' : 'off')) return result
+    }
+    if (seen === 'unsure') return result
+    return { ok: false, message: seen === 'smart' ? 'Smart Shuffle is still on. Change it in the Spotify app.' : 'Spotify did not change shuffle. Change it in the Spotify app.' }
+  }
+
+  const perform = async (command: Command): Promise<CommandResult> => {
     if ((await currentApp()) === 'music') {
       const args = command.action === 'playContext' ? musicPlay(musicLibrary?.library ?? null, command.contextUri, command.offsetUri, command.shuffle === true) : command.action === 'playTrack' ? musicPlay(null, command.uri) : musicCommand(command)
       if (!args) return { ok: false, message: 'Apple Music cannot do that from here.' }
@@ -512,7 +569,7 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
       await client.call(call)
       if (command.action === 'like') liked.set(command.trackId, command.on)
       if (command.action === 'transfer' || command.action === 'volume') deviceCache = null
-      webCache = null
+      forgetPlayer()
       return { ok: true }
     } catch (error) {
       if (apiDown(error)) {
@@ -521,7 +578,7 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
       }
       return { ok: false, message: message(error) }
     }
-  })
+  }
 
   const optional = async (path: string): Promise<{ body: unknown; denied: boolean }> => {
     try {
