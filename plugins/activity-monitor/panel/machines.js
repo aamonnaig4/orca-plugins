@@ -54,23 +54,22 @@
   }
 
   function guide() {
-    return '<div class="mguide"><b>Add another computer</b>' +
+    return '<div class="mguide">' +
       steps('On the other computer', 1, [
-        'Open Orca, with at least one project in it.',
-        'Go to <b>Settings → Remote Orca Servers</b> and click <b>Share</b> next to Share this computer.',
-        'Choose <b>Another device</b>, pick an address this computer can reach, and click <b>Create link</b>. With Tailscale on both, pick the one starting with 100.',
-        'Copy the <b>Access link</b>, not the Browser link. Treat it like a password.'
+        'Open a project in Orca.',
+        '<b>Settings → Remote Orca Servers → Share</b>',
+        '<b>Another device → Create link</b>',
+        'Copy the <b>Access link</b>. Keep it private.'
       ]) +
       steps('On this computer', 5, [
-        'Go to <b>Settings → Remote Orca Servers</b> and click <b>Add server</b>.',
-        'Paste the link. The computer shows up here within a few seconds.'
+        '<b>Settings → Remote Orca Servers → Add server</b>',
+        'Paste the link.'
       ]) +
-      '<div class="mut"><b>Already connected them?</b> Connections work one way. If the other computer can see this one, it still has to share its own link before you can see it here.</div>' +
-      '<div class="mut"><b>Using SSH?</b> Add the host in <b>Settings → SSH hosts</b>, then open a project on it.</div></div>'
+      '<div class="mut">Connections work one way.<br>SSH: <b>Settings → SSH hosts</b>, then open a project there.</div></div>'
   }
 
   function guidePage(ctx) {
-    return '<div class="mtop"><a class="ib" data-mback title="All machines" aria-label="All machines" tabindex="0">' + ctx.icon('back') + '</a></div>' + guide()
+    return '<div class="mtop"><a class="ib" data-mback title="All machines" aria-label="All machines" tabindex="0">' + ctx.icon('back') + '</a><b>Add a machine</b></div>' + guide()
   }
 
   function top(title, rows, show) {
