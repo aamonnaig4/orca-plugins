@@ -66,7 +66,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--orca-ring, 
 .app[data-app="music"] .item .fav { color: #fa2d48; }
 .item .fav .ic { width: 12px; height: 12px; }
 .item .fav.off { opacity: 0; } .item:hover .fav.off, .item:focus-within .fav.off { opacity: .4; }
-.item .fav.off:hover { opacity: 1; }
+.item .fav.unsure { opacity: .4; }
+.item .fav.off:hover, .item .fav.unsure:hover { opacity: 1; }
 .titlerow { display: flex; gap: 8px; align-items: flex-start; margin-top: 2px; }
 .title { font-size: 15px; font-weight: 600; }
 .chiprow { display: flex; }

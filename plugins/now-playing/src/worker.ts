@@ -1,15 +1,18 @@
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { createServer, type Server } from 'node:http'
 import { execFile } from 'node:child_process'
-import { SpotifyClient, SpotifyError, type FetchFn } from './client'
+import { SpotifyClient, SpotifyError, waitText, type FetchFn } from './client'
 import type { ApiCall } from './spotify'
 import { LOCAL_STATE_SCRIPT, localArgs, localCommand, localPlay, parseLocal, type LocalState } from './local'
 import { albumRowFor, ART, musicArtScript, MUSIC_ARTWORK_SCRIPT, MUSIC_DEVICES_SCRIPT, MUSIC_LIBRARY_SCRIPT, MUSIC_STATE_SCRIPT, musicCommand, musicLibraryView, musicPlay, musicSearch, musicTracks, parseMusicDevices, parseMusicLibrary, parseMusicState, type MusicLibrary } from './music'
 import type { AlbumRef, App, AuthStart, CommandResult, Device, LibraryView, ListView, NowPlaying, PlayerView, Setup, QueueView, Row, SearchView } from './protocol'
 import {
   albumRefOf,
+  artistTrackRows,
   authorizeUrl,
+  LIBRARY_MAX,
   likedFlags,
+  likedPath,
   base64url,
   commandCall,
   daylistUri,
@@ -33,6 +36,7 @@ const IMAGE_CACHE_MAX = 400
 const IMAGE_BATCH = 12
 const DEVICES_MS = 30_000
 const WEB_PLAYER_MS = 15_000
+const LIKED_RETRY_MS = 30_000
 const IMAGE_MAX_CHARS = 400_000
 const ANSWER_BUDGET = 800_000
 const IMAGE_HOST = /^https:\/\/([a-z0-9-]+\.)*(scdn\.co|spotifycdn\.com)\//i
@@ -140,6 +144,7 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
   }
 
   const liked = new Map<string, boolean>()
+  let likedMiss: { id: string; at: number; note: string } | null = null
   let pending: { server: Server; timer: unknown } | null = null
   const stopPending = (): void => {
     if (!pending) return
@@ -181,17 +186,35 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
     return player
   }
 
-  const withLiked = async (now: NowPlaying): Promise<NowPlaying> => {
-    if (!now.trackId) return now
-    let known = liked.get(now.trackId)
-    if (known === undefined) {
-      const answer = await client.get(`/me/tracks/contains?ids=${encodeURIComponent(now.trackId)}`).catch(() => null)
-      if (Array.isArray(answer)) {
-        known = answer[0] === true
-        liked.set(now.trackId, known)
+  const checkLiked = async (trackIds: string[]): Promise<string | null> => {
+    try {
+      for (let i = 0; i < trackIds.length; i += LIBRARY_MAX) {
+        const batch = trackIds.slice(i, i + LIBRARY_MAX)
+        const before = batch.map((id) => liked.get(id))
+        const flags = likedFlags(await client.get(likedPath(batch)))
+        if (flags.length !== batch.length) throw new SpotifyError('Spotify sent an answer this panel does not know.', 502)
+        batch.forEach((id, n) => {
+          if (liked.get(id) === before[n]) liked.set(id, flags[n])
+        })
       }
+      return null
+    } catch (error) {
+      const pausedMs = client.pausedFor()
+      return `Can't check Liked Songs: ${pausedMs > 0 ? `Spotify's API is paused for ${waitText(pausedMs)}.` : message(error)}`
     }
-    return { ...now, liked: known ?? null }
+  }
+
+  const withLiked = async (now: NowPlaying): Promise<NowPlaying> => {
+    const id = now.trackId
+    if (!id) return now
+    let note = likedMiss?.id === id && deps.now() - likedMiss.at < LIKED_RETRY_MS ? likedMiss.note : null
+    if (!liked.has(id) && !note) {
+      note = await checkLiked([id])
+      likedMiss = note && client.pausedFor() === 0 ? { id, at: deps.now(), note } : null
+    }
+    const known = liked.get(id)
+    if (known !== undefined) return { ...now, liked: known }
+    return note ? { ...now, likedNote: note } : now
   }
 
   const albumRefs = new Map<string, AlbumRef | null>()
@@ -314,7 +337,8 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
     const list = live ? (deviceCache?.list ?? []) : []
     const mac = list.find((device) => device.active && device.type === 'Computer') ?? { id: 'local', name: 'This Mac', type: 'Computer', active: true, volume: null }
     const base = { ...mine.now, device: { ...mac, volume: mine.volume } }
-    const now = live ? await withAlbum(await withLiked(base)) : base
+    const known = setup === 'connected' ? await withLiked(base) : base
+    const now = live ? await withAlbum(known) : known
     return { status: 'ok', app: 'spotify', now, devices: list, checkedAt: deps.now(), setup, pausedMs }
   }
 
@@ -435,6 +459,7 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
   orca.panels.handle('auth.signOut', async (): Promise<{ ok: true }> => {
     stopPending()
     liked.clear()
+    likedMiss = null
     await client.signOut()
     return { ok: true }
   })
@@ -583,15 +608,30 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
   orca.panels.handle('library.get', libraryGet)
 
   const TRACK_PATHS: Record<string, (id: string) => string> = {
-    playlist: (id) => `/playlists/${id}/tracks?limit=100`,
+    playlist: (id) => `/playlists/${id}/items?limit=100`,
     album: (id) => `/albums/${id}/tracks?limit=50`,
     artist: (id) => `/artists/${id}/top-tracks?market=from_token`,
     liked: () => '/me/tracks?limit=50'
   }
 
+  let topTracksGone = false
+  const artistTracks = async (id: string, name: string): Promise<Row[]> => {
+    if (!topTracksGone) {
+      try {
+        return rows(((await client.get(TRACK_PATHS.artist(id))) as { tracks?: unknown } | null)?.tracks, trackRow)
+      } catch (error) {
+        if (!(error instanceof SpotifyError) || apiDown(error) || error.status === 401) throw error
+        topTracksGone = true
+      }
+    }
+    const query = `artist:"${name.replace(/"/g, ' ').trim().slice(0, 100)}"`
+    return artistTrackRows(await client.get(`/search?q=${encodeURIComponent(query)}&type=track&limit=10`), id)
+  }
+
   const tracksGet = async (input: unknown): Promise<ListView> => {
     const kind = (input as { kind?: unknown } | null)?.kind
     const id = (input as { id?: unknown } | null)?.id
+    const name = (input as { name?: unknown } | null)?.name
     if ((await currentApp()) === 'music') {
       const library = await loadMusicLibrary().catch(() => null)
       const found = library && typeof kind === 'string' && typeof id === 'string' ? musicTracks(library, kind, id) : null
@@ -602,12 +642,13 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
     const path = typeof kind === 'string' ? TRACK_PATHS[kind] : undefined
     if (!path || typeof id !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(id)) return { rows: [], message: 'That did not open.' }
     try {
-      const body = (await client.get(path(id))) as { items?: unknown; tracks?: unknown } | null
-      const list: ListView = { rows: rows(kind === 'artist' ? body?.tracks : body?.items, trackRow), message: null, savedAt: null }
-      if (kind === 'album' && list.rows.length > 0) {
-        const ids = list.rows.slice(0, 50).map((row) => row.id)
-        const flags = likedFlags(await client.get(`/me/tracks/contains?ids=${encodeURIComponent(ids.join(','))}`).catch(() => null))
-        if (flags.length === ids.length) list.rows = list.rows.map((row, i) => (i < flags.length ? { ...row, liked: flags[i] } : row))
+      const found = kind === 'artist' ? await artistTracks(id, typeof name === 'string' ? name : '') : rows(((await client.get(path(id))) as { items?: unknown } | null)?.items, trackRow)
+      const list: ListView = { rows: found, message: null, savedAt: null }
+      if (kind === 'artist' && found.length === 0) return { ...list, message: 'Spotify found no songs for this artist. The play button still plays them.' }
+      if (kind === 'album') {
+        const note = await checkLiked(found.map((row) => row.id))
+        list.rows = found.map((row) => ({ ...row, liked: liked.get(row.id) ?? null }))
+        if (note) list.likedNote = note
       }
       const saved = ((await orca.storage.get(TRACKS_KEY).catch(() => null)) ?? {}) as Record<string, { at: number; rows: Row[] }>
       const key = `${kind}:${id}`
@@ -623,9 +664,6 @@ export function startWorker(orca: OrcaWorkerApi, deps: WorkerDeps): { dispose():
       }
       if (kind === 'playlist' && error instanceof SpotifyError && (error.status === 403 || error.status === 404)) {
         return { rows: [], message: "Spotify doesn't let apps list this playlist's songs. The play button still plays it." }
-      }
-      if (kind === 'artist' && error instanceof SpotifyError && (error.status === 403 || error.status === 404)) {
-        return { rows: [], message: "Spotify doesn't let apps list this artist's top songs. The play button still plays them." }
       }
       return { rows: [], message: message(error) }
     }

@@ -95,7 +95,8 @@ test('commands map to the right Spotify calls', () => {
   assert.deepEqual(commandCall({ action: 'play' }, 'dev 1'), { method: 'PUT', path: '/me/player/play?device_id=dev%201' })
   assert.deepEqual(commandCall({ action: 'seek', positionMs: -5 }, null), { method: 'PUT', path: '/me/player/seek?position_ms=0' })
   assert.deepEqual(commandCall({ action: 'volume', percent: 140 }, 'd'), { method: 'PUT', path: '/me/player/volume?volume_percent=100&device_id=d' })
-  assert.deepEqual(commandCall({ action: 'like', trackId: 'abc', on: false }, null), { method: 'DELETE', path: '/me/tracks?ids=abc' })
+  assert.deepEqual(commandCall({ action: 'like', trackId: 'abc', on: true }, null), { method: 'PUT', path: '/me/library?uris=spotify%3Atrack%3Aabc' })
+  assert.deepEqual(commandCall({ action: 'like', trackId: 'abc', on: false }, null), { method: 'DELETE', path: '/me/library?uris=spotify%3Atrack%3Aabc' })
   assert.deepEqual(commandCall({ action: 'transfer', deviceId: 'd2' }, null), { method: 'PUT', path: '/me/player', body: { device_ids: ['d2'], play: true } })
   assert.deepEqual(commandCall({ action: 'playContext', contextUri: 'spotify:playlist:p', offsetUri: 'spotify:track:t' }, null), {
     method: 'PUT',

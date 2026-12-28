@@ -17,6 +17,7 @@ export type NowPlaying = {
   shuffle: boolean
   repeat: RepeatMode
   liked: boolean | null
+  likedNote?: string
   device: Device | null
   contextUri: string | null
   albumRef: AlbumRef | null
@@ -47,7 +48,7 @@ export type PlayerView =
   | { status: 'ok'; app: App; now: NowPlaying | null; devices: Device[]; checkedAt: number; setup: Setup; pausedMs: number }
   | { status: 'error'; message: string }
 
-export type ListView = { rows: Row[]; message: string | null; savedAt?: number | null }
+export type ListView = { rows: Row[]; message: string | null; savedAt?: number | null; likedNote?: string }
 
 export type LibraryView = { made: Row[]; playlists: Row[]; artists: Row[]; albums: Row[]; needsReauth: boolean; message: string | null; savedAt?: number | null }
 

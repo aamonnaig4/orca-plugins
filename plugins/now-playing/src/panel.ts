@@ -19,6 +19,7 @@ const ICONS: Record<string, string> = {
   vol: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
   heart: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"/>',
   heartFull: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z" fill="black"/>',
+  heartUnsure: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"/><path d="M9.8 9.3a2.2 2.2 0 1 1 3 2q-.8.3-.8 1.2"/><path d="M12 15.6h.01"/>',
   addq: '<path d="M3 6h13M3 12h13M3 18h9"/><path d="M19 15v6M16 18h6"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
   chev: '<polyline points="6 9 12 15 18 9"/>',
@@ -696,18 +697,9 @@ function renderPlayer(): void {
     chipRow.appendChild(chip)
   }
   head.append(meta)
-  if (playing?.trackId && connected && playing.liked !== null) {
-    const liked = playing.liked === true
-    head.appendChild(
-      iconButton(liked ? 'heartFull' : 'heart', currentApp() === 'music' ? (liked ? 'Remove from Favourite Songs' : 'Add to Favourite Songs') : liked ? 'Remove from Liked Songs' : 'Save to Liked Songs', () => {
-        if (!playing.trackId) return
-        playing.liked = !liked
-        renderPlayer()
-        void send({ action: 'like', trackId: playing.trackId, on: !liked })
-      }, liked ? 'on' : '')
-    )
-  }
+  if (playing?.trackId && (playing.liked !== null || playing.likedNote)) head.appendChild(heartButton(playing, playing.trackId, '', renderPlayer))
   playerBox.appendChild(head)
+  if (playing?.liked === null && playing.likedNote) playerBox.appendChild(el('div', 'm sm', playing.likedNote))
   setTint(playing?.cover ? (imageCache.get(playing.cover) ?? null) : null)
 
   if (playing && playing.durationMs > 0) {
@@ -770,6 +762,23 @@ function renderPlayer(): void {
   if (strip) playerBox.appendChild(strip)
   updateProgress()
   renderPop()
+}
+
+function heartButton(song: { liked?: boolean | null }, trackId: string, cls: string, redraw: () => void): HTMLButtonElement {
+  const before = song.liked ?? null
+  const liked = before === true
+  const label = currentApp() === 'music' ? (liked ? 'Remove from Favourite Songs' : 'Add to Favourite Songs') : liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'
+  const like = (): void => {
+    song.liked = !liked
+    redraw()
+    void send({ action: 'like', trackId, on: !liked }).then((done) => {
+      if (done) return
+      song.liked = before
+      redraw()
+    })
+  }
+  if (before === null) return iconButton('heartUnsure', `${label} (can't tell if it is there already)`, like, `${cls} unsure`)
+  return iconButton(liked ? 'heartFull' : 'heart', label, like, `${cls}${liked ? ' on' : ' off'}`)
 }
 
 function updateProgress(): void {
@@ -866,7 +875,7 @@ function openAlbum(row: Row): void {
   opened = { row, list: null }
   renderList()
   listBox.scrollTop = 0
-  void request<ListView>('tracks.get', { kind: row.kind, id: row.id }).then((list) => {
+  void request<ListView>('tracks.get', { kind: row.kind, id: row.id, name: row.name }).then((list) => {
     if (opened?.row !== row) return
     opened.list = list ?? { rows: [], message: 'Could not load the songs.' }
     renderList()
@@ -1029,6 +1038,7 @@ function renderAlbumPage(current: { row: Row; list: ListView | null }): void {
   if (!current.list) return void listBox.appendChild(note('Loading songs…'))
   if (current.list.message) return void listBox.appendChild(note(current.list.message))
   if (songs.length === 0) return void listBox.appendChild(note('Nothing here yet.'))
+  if (current.list.likedNote) listBox.appendChild(note(current.list.likedNote))
   songs.forEach((song, index) => listBox.appendChild(albumTrackRow(song, index + 1, parent)))
 }
 
@@ -1041,17 +1051,7 @@ function albumTrackRow(row: Row, position: number, parent: Row): HTMLElement {
   if (row.sub && row.sub !== parent.sub) text.appendChild(el('span', 'm sm clip', row.sub))
   item.append(el('span', 'num', String(row.number ?? position)), text)
   if (hasQueue()) item.appendChild(iconButton('addq', 'Add to queue', () => void send({ action: 'queue', uri: row.uri }).then((ok) => ok && toast(`Added "${row.name}" to the queue.`)), 'act'))
-  if (row.liked !== null && row.liked !== undefined && isLive(view)) {
-    const liked = row.liked
-    const label = currentApp() === 'music' ? (liked ? 'Remove from Favourite Songs' : 'Add to Favourite Songs') : liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'
-    item.appendChild(
-      iconButton(liked ? 'heartFull' : 'heart', label, () => {
-        row.liked = !liked
-        renderList()
-        void send({ action: 'like', trackId: row.id, on: !liked })
-      }, `fav${liked ? ' on' : ' off'}`)
-    )
-  }
+  if (row.liked !== undefined && isLive(view)) item.appendChild(heartButton(row, row.id, 'fav', renderList))
   if (row.durationMs) item.appendChild(el('span', 'dur', clock(row.durationMs)))
   const play = (): void => void send({ action: 'playContext', contextUri: parent.uri, offsetUri: row.uri })
   item.addEventListener('click', play)
