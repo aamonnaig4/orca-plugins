@@ -23,7 +23,7 @@ panel ──► plugin worker ──► Orca ──► background terminal on th
 ```
 
 - Each connected machine needs at least one Orca workspace, because the stats script runs in a terminal there. You will see an **Activity Monitor stats** tab in that workspace while the page is open.
-- The terminals close when you leave the page, pause, or close the panel (within about 15 seconds). If Orca quits first, leftovers are closed the next time the plugin starts, and the script ends by itself after 600 readings, roughly half an hour.
+- The terminals close when you leave the page, pause, or close the panel (within about 15 seconds). If Orca quits first or the connection drops, leftovers are closed when the plugin or the connection comes back, and the script ends by itself after 600 readings, roughly half an hour.
 - Nothing is opened on a machine that is not connected. If a machine stops answering for 20 seconds its numbers are hidden instead of going stale.
 - It only reads. You cannot quit a process, run a cleanup or get memory warnings for another machine.
 - macOS and Linux machines work. Windows machines are listed as not supported, and WSL hosts are not listed. GPU and energy are not shown.

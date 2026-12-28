@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMachines, DEAD_MS, HOSTS_MS, IDLE_MS, parseHosts, RETRY_MS, STALE_MS } from '../src/machines.ts'
+import { createMachines, DEAD_MS, HOSTS_MS, IDLE_MS, KEEP_MS, parseHosts, RETRY_MS, STALE_MS } from '../src/machines.ts'
 
 const SSH = { kind: 'ssh', id: 'box 1', name: 'Box', platform: 'linux', connected: true }
 const SERVER = { kind: 'environment', id: 'env1', name: 'Laptop', platform: 'darwin' }
@@ -44,7 +44,7 @@ function world(over = {}) {
       if (verb === 'worktree list') return w.down ? { ok: false } : ok({ worktrees: [{ id: 'w1', hostId: 'local', isMainWorktree: true }] })
       if (verb === 'terminal create') return ok({ terminal: { handle: 'srv_1' } })
       if (verb === 'terminal read') return ok({ terminal: { status: 'running', tail: w.lines } })
-      if (verb === 'terminal close') return ok({ close: {} })
+      if (verb === 'terminal close') return w.closeError ? { ok: false, error: { code: w.closeError } } : ok({ close: {} })
       throw new Error('unexpected ' + verb)
     }
   })
@@ -61,7 +61,7 @@ test('an SSH machine starts one background terminal there and turns live', async
   await w.see()
   assert.equal(w.of('terminal.create').length, 1)
   assert.equal(w.of('terminal.create')[0][1].workspaceId, 'there')
-  assert.deepEqual(w.saved, [{ kind: 'ssh', hostId: 'box 1', terminalId: 'term_1' }])
+  assert.deepEqual(w.saved, [{ kind: 'ssh', hostId: 'box 1', terminalId: 'term_1', at: w.t }])
   await w.tick()
   const box = await w.see()
   assert.equal(box.state, 'live')
@@ -194,4 +194,50 @@ test('Orca not answering is an error, not an empty list', async (t) => {
   assert.match(r.error, /Could not read/)
   assert.equal(parseHosts({ ok: false }), null)
   assert.deepEqual(parseHosts(ok({ hosts: [LOCAL, { kind: 'wsl', id: 'x' }, null] })), [])
+})
+
+test('a terminal that could not be closed is kept and closed before a new one opens there', async (t) => {
+  const w = world()
+  t.after(() => w.m.stop())
+  await w.see()
+  await w.tick()
+  Object.assign(w, { lines: null, closeFails: true, closeError: 'client_disconnected' })
+  for (let i = 0; i < 3; i++) await w.tick(2000)
+  assert.deepEqual(w.saved.map((x) => x.terminalId), ['term_1'])
+  for (let i = 0; i < 4; i++) { await w.see(); await w.tick(10_000) }
+  assert.equal(w.created, 1)
+  assert.equal((await w.see()).state, 'failed')
+  Object.assign(w, { lines: frame(1), closeFails: false, closeError: null })
+  for (let i = 0; i < 4; i++) { await w.see(); await w.tick(10_000) }
+  assert.equal(w.created, 2)
+  assert.deepEqual(w.saved.map((x) => x.terminalId), ['term_2'])
+})
+
+test('a leftover is forgotten once Orca says it is gone or its script must have ended', async () => {
+  const left = (at) => [{ kind: 'server', hostId: 'env1', terminalId: 'old', at }]
+  const gone = world({ saved: left(1_000_000), closeError: 'terminal_handle_stale' })
+  await gone.m.recover()
+  assert.deepEqual(gone.saved, [])
+  const away = world({ saved: left(1_000_000), closeError: 'runtime_unavailable' })
+  await away.m.recover()
+  assert.equal(away.saved.length, 1)
+  away.t += KEEP_MS
+  await away.m.recover()
+  assert.deepEqual(away.saved, [])
+})
+
+test('a long visit swaps the terminal before its script runs out', async (t) => {
+  const w = world({ lines: frame(589) })
+  t.after(() => w.m.stop())
+  await w.see()
+  await w.tick()
+  assert.equal(w.created, 1)
+  w.lines = frame(590)
+  await w.tick(2000)
+  assert.equal(w.of('terminal.close').length, 1)
+  w.lines = frame(1)
+  await w.tick(2000)
+  assert.equal(w.created, 2)
+  await w.tick(2000)
+  assert.equal((await w.see()).state, 'live')
 })

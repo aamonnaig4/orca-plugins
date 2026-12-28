@@ -349,3 +349,5 @@ body {
 .mst, .mnote { font-size: calc(11px * var(--ts, 1)); }
 .mb { display: flex; flex-direction: column; gap: 4px; }
 .mbh b { margin-left: auto; font-weight: 600; white-space: nowrap; }
+.hs.snug .pips { gap: 2px; }
+.hs.snug .pips i { width: 7px; }

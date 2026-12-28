@@ -1,5 +1,5 @@
 import { parseFrames, sampleOf, type RemoteFrame, type RemoteSample } from './remote.ts'
-import { remoteScript } from './remote-script.ts'
+import { MAX_FRAMES, remoteScript } from './remote-script.ts'
 
 export type MachineState = 'starting' | 'live' | 'offline' | 'empty' | 'unsupported' | 'stale' | 'failed'
 export type MachineView = { id: string; name: string; kind: 'ssh' | 'server'; platform: string | null; state: MachineState; sample: RemoteSample | null }
@@ -7,7 +7,7 @@ export type MachinesView = { ready: boolean; error: string; machines: MachineVie
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>
 type Cli = (args: string[], timeoutMs?: number) => Promise<unknown>
-type Saved = { kind: 'ssh' | 'server'; hostId: string; terminalId: string }
+type Saved = { kind: 'ssh' | 'server'; hostId: string; terminalId: string; at: number }
 type Host = { id: string; hostId: string; name: string; kind: 'ssh' | 'server'; platform: string | null; connected: boolean }
 type Entry = {
   host: Host
@@ -44,6 +44,9 @@ const CREATE_TIMEOUT_MS = 30_000
 const READ_LINES = 400
 const KEEP_FRAMES = 5
 const MAX_MISSES = 3
+const RENEW_AT = MAX_FRAMES - 10
+export const KEEP_MS = 60 * 60_000
+const GONE = new Set(['terminal_handle_stale', 'terminal_not_found', 'terminal_exited', 'terminal_gone', 'tab_not_found'])
 const TITLE = 'Activity Monitor stats'
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
@@ -72,7 +75,7 @@ function parseSaved(raw: unknown): Saved[] {
   return rows(raw).flatMap((r) => {
     const hostId = str(r.hostId)
     const terminalId = str(r.terminalId)
-    return hostId && terminalId && (r.kind === 'ssh' || r.kind === 'server') ? [{ kind: r.kind, hostId, terminalId }] : []
+    return hostId && terminalId && (r.kind === 'ssh' || r.kind === 'server') ? [{ kind: r.kind, hostId, terminalId, at: typeof r.at === 'number' ? r.at : 0 }] : []
   })
 }
 
@@ -94,17 +97,24 @@ export function createMachines(deps: MachinesDeps) {
     return deps.save([...owned.values()]).catch(() => undefined)
   }
 
-  async function close(saved: Saved): Promise<void> {
+  async function close(saved: Saved): Promise<boolean> {
     const env = saved.kind === 'server' ? ['--environment', saved.hostId] : []
     let done = false
     if (saved.kind === 'ssh') done = await deps.call('terminal.close', { terminalId: saved.terminalId }).then(() => true, () => false)
-    if (!done) done = resultOf(await deps.cli(['terminal', 'close', ...env, '--terminal', saved.terminalId, '--json']).catch(() => null)) !== null
-    if (!done) log('could not close the stats terminal on ' + saved.hostId + '; it ends by itself')
+    if (!done) {
+      const raw = await deps.cli(['terminal', 'close', ...env, '--terminal', saved.terminalId, '--json']).catch(() => null)
+      done = resultOf(raw) !== null || GONE.has(String(obj(obj(raw).error).code))
+    }
+    if (!done && now() - saved.at < KEEP_MS) {
+      log('could not close the stats terminal on ' + saved.hostId + ' yet')
+      return false
+    }
     owned.delete(saved.terminalId)
     await persist()
+    return true
   }
 
-  function drop(entry: Entry): Promise<void> {
+  function drop(entry: Entry): Promise<unknown> {
     const saved = entry.terminalId ? owned.get(entry.terminalId) : undefined
     entry.terminalId = null
     entry.frames = []
@@ -171,6 +181,11 @@ export function createMachines(deps: MachinesDeps) {
       entry.state = 'empty'
       return
     }
+    const left = [...owned.values()].filter((saved) => saved.kind === host.kind && saved.hostId === host.hostId)
+    if ((await Promise.all(left.map(close))).includes(false)) {
+      entry.state = 'failed'
+      return
+    }
     if (!watching || entries.get(host.id) !== entry) return
     entry.state = 'starting'
     const tag = nonce()
@@ -179,7 +194,7 @@ export function createMachines(deps: MachinesDeps) {
       entry.state = 'failed'
       return
     }
-    const saved: Saved = { kind: host.kind, hostId: host.hostId, terminalId }
+    const saved: Saved = { kind: host.kind, hostId: host.hostId, terminalId, at: now() }
     owned.set(terminalId, saved)
     await persist()
     if (!watching || entries.get(host.id) !== entry) {
@@ -220,6 +235,12 @@ export function createMachines(deps: MachinesDeps) {
         entry.frames = [...entry.frames, ...fresh].slice(-KEEP_FRAMES)
         entry.freshAt = now()
         entry.state = 'live'
+        if (fresh[fresh.length - 1].seq >= RENEW_AT) {
+          entry.state = 'starting'
+          entry.retryAt = 0
+          await drop(entry)
+          return
+        }
       }
     }
     if (entry.misses >= MAX_MISSES || now() - (entry.freshAt || entry.startedAt) > DEAD_MS) {

@@ -932,6 +932,7 @@
     var hq = hs.querySelector('.hq')
     function over(el) { return !!el && el.scrollWidth > el.clientWidth }
     if (over(hq)) hq.classList.add('short')
+    if (over(hs) || over(hq)) hs.classList.add('snug')
     if (over(hs) || over(hq)) hs.classList.add('tight')
     if (over(hs) || over(hq)) top.classList.add('slim')
   }
